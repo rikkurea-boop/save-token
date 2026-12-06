@@ -97,7 +97,7 @@ export function normalizeTags(raw) {
 }
 
 /** Walk up to 4 levels from dirPath to read .git/HEAD without spawning git. */
-export function readGitBranch(dirPath) {
+export function readGitBranch(dirPath, { includeDefault = false } = {}) {
   const rawDir = String(dirPath || "").trim();
   if (!rawDir) return "";
   let cur;
@@ -129,7 +129,7 @@ export function readGitBranch(dirPath) {
           const refMatch = headText.match(/^ref:\s*refs\/heads\/(.+)$/i);
           if (refMatch) {
             const branchName = normalizeBranch(refMatch[1], "");
-            if (branchName && !DEFAULT_BRANCHES.has(branchName)) {
+            if (branchName && (includeDefault || !DEFAULT_BRANCHES.has(branchName))) {
               return branchName;
             }
             return "";

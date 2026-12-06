@@ -4,12 +4,18 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } f
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { compactOutput } from "./compact-engine.mjs";
+import { readGitBranch } from "./context-meta.mjs";
+import { indexShellOutput } from "./sqlite-store.mjs";
 import { resolveDataDir, resolveDbPath } from "./storage-paths.mjs";
 
 function parseArgs(argv) {
-  const opts = { b64: "", kind: "auto", maxChars: 6000 };
+  const opts = { b64: "", cmdArgs: [], kind: "auto", maxChars: 6000 };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
+    if (a === "--") {
+      opts.cmdArgs = argv.slice(i + 1);
+      break;
+    }
     if (a === "--b64" && argv[i + 1]) opts.b64 = argv[++i];
     else if (a.startsWith("--b64=")) opts.b64 = a.slice(6);
     else if (a === "--kind" && argv[i + 1]) opts.kind = argv[++i];
@@ -28,11 +34,15 @@ function recordCompactMetric(rawBytes, returnedBytes, rawText) {
     db = new DatabaseSync(dbPath);
     db.exec("PRAGMA busy_timeout = 150;");
     try {
-      db.prepare("INSERT INTO metrics_events(ts, tool, raw_bytes, returned_bytes, project) VALUES (?, ?, ?, ?, ?)").run(
+      const savedBytes = Math.max(0, rawBytes - returnedBytes);
+      db.prepare(
+        "INSERT INTO metrics_events(ts, tool, raw_bytes, returned_bytes, saved_bytes, project) VALUES (?, ?, ?, ?, ?, ?)"
+      ).run(
         Date.now(),
         "hook_shell",
         rawBytes,
         returnedBytes,
+        savedBytes,
         process.cwd()
       );
     } catch {
@@ -40,16 +50,8 @@ function recordCompactMetric(rawBytes, returnedBytes, rawText) {
     }
     if (rawBytes >= 3000) {
       try {
-        const label = `shell:${Date.now().toString(36)}`;
-        const row = db
-          .prepare("INSERT INTO sources(label, bytes_total, chunk_count, created_at, branch, tags_json) VALUES (?, ?, 1, ?, 'main', '[\"cli\"]') RETURNING id")
-          .get(label, rawBytes, Date.now());
-        if (row?.id) {
-          const snippet = rawText.slice(0, 12000);
-          db.prepare("INSERT INTO chunks(source_id, ord, title, body) VALUES (?, 0, ?, ?)").run(Number(row.id), label, snippet);
-          db.prepare("INSERT INTO chunks_tri(source_id, ord, title, body) VALUES (?, 0, ?, ?)").run(Number(row.id), label, snippet);
-          return label;
-        }
+        const branch = process.env.SAVE_TOKEN_BRANCH?.trim() || readGitBranch(process.cwd(), { includeDefault: true }) || "main";
+        return indexShellOutput(db, rawText, { branch, tags: ["cli"] });
       } catch {
         // Fail-safe: never fail shell command on DB lock/schema mismatch
       }
@@ -106,35 +108,45 @@ function saveTeeReceipt(rawText, originalCmd, exitCode, rawBytes, savedPct) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
-  if (!opts.b64) {
-    process.stderr.write("[save-token compact-shell] Missing --b64 argument.\n");
-    process.exit(2);
-  }
-
-  let originalCmd = "";
-  try {
-    originalCmd = Buffer.from(opts.b64, "base64").toString("utf8").trim();
-  } catch {
-    process.stderr.write("[save-token compact-shell] Invalid base64 command.\n");
-    process.exit(2);
-  }
-  if (!originalCmd) {
-    process.stderr.write("[save-token compact-shell] Empty command.\n");
-    process.exit(2);
-  }
-
   const childEnv = { ...process.env, SAVE_TOKEN_NO_COMPACT: "1" };
-  const isWin = process.platform === "win32";
-  const bin = isWin ? "powershell.exe" : "sh";
-  const binArgs = isWin
-    ? ["-NoProfile", "-Command", originalCmd]
-    : ["-c", originalCmd];
+  let originalCmd = "";
+  let res;
 
-  const res = spawnSync(bin, binArgs, {
-    encoding: "utf8",
-    env: childEnv,
-    maxBuffer: 16 * 1024 * 1024,
-  });
+  if (opts.cmdArgs.length > 0) {
+    originalCmd = opts.cmdArgs.join(" ").trim();
+    res = spawnSync(opts.cmdArgs[0], opts.cmdArgs.slice(1), {
+      encoding: "utf8",
+      env: childEnv,
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+      shell: false,
+    });
+  } else if (opts.b64) {
+    try {
+      originalCmd = Buffer.from(opts.b64, "base64").toString("utf8").trim();
+    } catch {
+      process.stderr.write("[save-token compact-shell] Invalid base64 command.\n");
+      process.exit(2);
+    }
+    if (!originalCmd) {
+      process.stderr.write("[save-token compact-shell] Empty command.\n");
+      process.exit(2);
+    }
+    const isWin = process.platform === "win32";
+    const bin = isWin ? "powershell.exe" : "sh";
+    const binArgs = isWin
+      ? ["-NoProfile", "-Command", originalCmd]
+      : ["-c", originalCmd];
+
+    res = spawnSync(bin, binArgs, {
+      encoding: "utf8",
+      env: childEnv,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } else {
+    process.stderr.write("[save-token compact-shell] Missing command (-- <cmd...> or --b64).\n");
+    process.exit(2);
+  }
 
   if (res.error) {
     process.stderr.write(`${res.error.message || String(res.error)}\n`);

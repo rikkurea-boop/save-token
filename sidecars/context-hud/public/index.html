@@ -249,6 +249,7 @@
       font-size: 10.5px;
     }
     th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .tool-cell { max-width: 155px; overflow: hidden; text-overflow: ellipsis; }
     .tag-bad { color: var(--hud-bad); font-weight: 700; }
     .tag-ok { color: var(--hud-ok); font-weight: 600; }
     .hidden { display: none; }
@@ -319,14 +320,6 @@
       <div class="stat-val" id="statTotalTok">—</div>
       <div class="stat-sub" id="statCost">—</div>
     </div>
-  </div>
-
-  <div id="burnCard" class="card">
-    <div class="card-title">
-      <span>Đốt hạn mức 5 giờ / 7 ngày</span>
-      <span class="muted" id="burnTopModel">—</span>
-    </div>
-    <div id="burnRows" class="muted">Đang tải…</div>
   </div>
 
   <div id="orchBox" class="card hidden">
@@ -594,7 +587,7 @@
         toolsCard.classList.remove('hidden');
         document.getElementById('toolsCount').textContent = `Top ${topTools.length}`;
         document.getElementById('toolsTbody').innerHTML = topTools.map(t => `<tr>
-          <td>${esc(t.toolName)}</td>
+          <td class="tool-cell" title="${esc(t.toolName)}">${esc(t.toolName)}</td>
           <td class="num">${t.calls}</td>
           <td class="num">${fmtMs(t.totalDurationMs)}</td>
           <td class="num">${fmtBytes(t.totalOutputBytes)}</td>
@@ -604,36 +597,8 @@
       }
     }
 
-    async function loadBurn() {
-      const res = await apiFetch('/api/burn');
-      if (!res.ok) return;
-      const b = await res.json();
-      const fmtUsd = (u) => (u != null && u > 0 ? `~$${Number(u).toFixed(2)}` : '$0');
-      const renderRow = (label, w, last) => {
-        if (!w) return '';
-        const hit = w.cacheHitPercent != null ? `${w.cacheHitPercent}% hit` : '—';
-        const cold = w.coldSwitches > 0 ? ` · <span class="tag-bad">${w.coldSwitches} cold</span>` : '';
-        const border = last ? '' : 'border-bottom:1px solid var(--hud-border);';
-        return `<div style="display:flex;justify-content:space-between;gap:6px;padding:3px 0;font-size:11px;${border}">
-          <span><strong>${label}</strong> · ${w.requests || 0} req</span>
-          <span>In ${fmtTok(w.uncachedInputTokens)} · ${hit}${cold} · ${fmtUsd(w.estimatedCostUsd)}</span>
-        </div>`;
-      };
-      const w5 = b.window5h || {};
-      const w7 = b.window7d || {};
-      const splitWin = (w5.weightedBurnTokens > 0 ? w5 : w7);
-      const splitTag = w5.weightedBurnTokens > 0 ? '5h' : '7d';
-      const sp = splitWin?.burnSplit || {};
-      const splitLine = splitWin?.weightedBurnTokens > 0
-        ? `<div class="muted" style="margin-top:4px;font-size:10.5px">Tỷ trọng đốt (${splitTag}): Output/Think ${sp.outputSharePct ?? 0}% · Input nguội ${sp.uncachedInputSharePct ?? 0}% · Cache ${sp.cacheReadSharePct ?? 0}%</div>`
-        : '';
-      document.getElementById('burnTopModel').textContent = w5.topModel || w7.topModel || '—';
-      document.getElementById('burnRows').innerHTML =
-        renderRow('5 giờ', w5, false) + renderRow('7 ngày', w7, true) + splitLine;
-    }
-
     async function refreshAll() {
-      await Promise.all([loadSessions(), loadBranches(), loadBurn()]);
+      await Promise.all([loadSessions(), loadBranches()]);
       await loadSession();
     }
 

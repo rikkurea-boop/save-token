@@ -1,0 +1,17 @@
+{
+  "hook.guard.transcript": "[save-token] Blocked raw transcript read ({name}); use save_token_resume({ branch }) or save_token_search instead.",
+  "hook.guard.duplicate": "[save-token read-dedup] {file} ({range}) was already read in this session and is unchanged; reuse existing context if available.",
+  "hook.guard.fullFile": "full file",
+  "hook.session.header": "[Save Token External Cache] Branch/tag-scoped context available (0-LLM):",
+  "hook.session.recall": "Use save_token_resume({ branch }) or save_token_search({ queries, branch, tags }) instead of re-reading old transcripts.",
+  "hook.session.snapshot": "[Auto-Loaded Snapshot: {branch}{tags}]",
+  "statusline.saved": "saved",
+  "statusline.branch": "branch",
+  "statusline.context": "ctx",
+  "statusline.dbMissing": "DB missing",
+  "statusline.dbError": "DB error",
+  "statusline.sqliteUnavailable": "SQLite readonly unavailable",
+  "statusline.contextNear": "context near limit",
+  "mcp.warning.spill": " | WARN: output >=9KB risks host output.txt spill; filter in JS or lower maxOutputChars",
+  "mcp.tip.indexed": " | Tip: pass intent:\"<keyword>\" or call save_token_search({source:\"{label}\",queries:[...]})"
+}

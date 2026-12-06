@@ -111,45 +111,6 @@ async function main() {
   mkdirSync(join(appDataDir, 'conversations'), { recursive: true });
   mkdirSync(pluginDataDir, { recursive: true });
 
-  const nowMs = Date.now();
-  const archiveConvId = 'd3e4f5a6-1111-2222-3333-444455558888';
-  const burnArchive = [
-    {
-      id: 'burn-rec-5h',
-      conversationId: archiveConvId,
-      timestampMs: nowMs - 3600 * 1000,
-      model: 'gemini-4-neon',
-      inputTokens: 150000,
-      cacheReadTokens: 0,
-      outputTokens: 1200,
-      thinkingTokens: 200,
-      retryErrors: [],
-    },
-    {
-      id: 'burn-rec-2d',
-      conversationId: archiveConvId,
-      timestampMs: nowMs - 2 * 86400 * 1000,
-      model: 'gemini-4-hydrogen',
-      inputTokens: 5000,
-      cacheReadTokens: 95000,
-      outputTokens: 800,
-      thinkingTokens: 100,
-      retryErrors: [],
-    },
-    {
-      id: 'burn-rec-10d',
-      conversationId: archiveConvId,
-      timestampMs: nowMs - 10 * 86400 * 1000,
-      model: 'gemini-4-neon',
-      inputTokens: 90000,
-      cacheReadTokens: 0,
-      outputTokens: 500,
-      thinkingTokens: 0,
-      retryErrors: [],
-    },
-  ];
-  writeFileSync(join(pluginDataDir, 'usage-history-cache.json'), JSON.stringify(burnArchive), 'utf8');
-
   const t0 = Date.now() - 120 * 1000;
   const t1 = t0 + 5 * 1000;
   const t2 = t1 + 10 * 1000;
@@ -174,7 +135,11 @@ async function main() {
       cache_read_tokens: 170000,
       output_tokens: 450,
       content: 'Đang chạy tool.',
-      tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm test' } }],
+      tool_calls: [
+        { name: 'run_command', args: { CommandLine: 'npm test' } },
+        { name: 'call_mcp_tool', args: { ServerName: '"save-token_save-token"', ToolName: '"save_token_exec"' } },
+        { name: 'call_mcp_tool', args: { ServerName: '"chrome-devtools"', ToolName: '"take_snapshot"' } },
+      ],
     },
     {
       step_index: 2,
@@ -183,6 +148,22 @@ async function main() {
       status: 'DONE',
       created_at: new Date(t1).toISOString(),
       content: `Created At: ${new Date(t1).toISOString()}\nCompleted At: ${new Date(t1 + 800).toISOString()}\nPASS`,
+    },
+    {
+      step_index: 3,
+      source: 'MODEL',
+      type: 'GENERIC',
+      status: 'DONE',
+      created_at: new Date(t1 + 1000).toISOString(),
+      content: `Created At: ${new Date(t1 + 1000).toISOString()}\nCompleted At: ${new Date(t1 + 1500).toISOString()}\n{"ok":true}`,
+    },
+    {
+      step_index: 4,
+      source: 'MODEL',
+      type: 'GENERIC',
+      status: 'DONE',
+      created_at: new Date(t1 + 2000).toISOString(),
+      content: `Created At: ${new Date(t1 + 2000).toISOString()}\nCompleted At: ${new Date(t1 + 2600).toISOString()}\n<main>snapshot</main>`,
     },
   ];
   for (const fname of ['transcript.jsonl', 'transcript_full.jsonl']) {
@@ -250,32 +231,14 @@ async function main() {
     const htmlRes = await fetch(`${baseUrl}/`);
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
-    for (const forbidden of ['tab-overview', 'tab-hub', 'sparkCtxSvg', 'diagBox', 'subagentsCard', 'class="legend"']) {
+    for (const forbidden of ['tab-overview', 'tab-hub', 'sparkCtxSvg', 'diagBox', 'subagentsCard', 'burnCard', 'class="legend"']) {
       assert.equal(html.includes(forbidden), false, `Removed UI fragment still present: ${forbidden}`);
     }
     assert.equal(hasChinese(html), false, 'HTML should not contain Chinese text');
     assert.equal(html.includes('copyCompactBtn'), true, 'Expected copyCompactBtn in HUD HTML');
-    assert.equal(html.includes('burnCard'), true, 'Expected burnCard in HUD HTML');
     assert.equal(html.includes('cacheWarmthBadge'), true, 'Expected cacheWarmthBadge in HUD HTML');
     assert.equal(html.includes('startConversation'), true, 'Expected startConversation in HUD HTML');
     assert.equal(html.includes('toggleConversation'), true, 'Expected toggleConversation in HUD HTML');
-
-    const unauthBurn = await reqJson(baseUrl, '/api/burn');
-    assert.equal(unauthBurn.status, 401);
-    const burnRes = await reqJson(baseUrl, '/api/burn?force=1', { token: UI_TOKEN });
-    assert.equal(burnRes.status, 200);
-    assert.equal(hasChinese(JSON.stringify(burnRes.json)), false);
-    assert.equal(burnRes.json.window5h.requests, 1);
-    assert.equal(burnRes.json.window5h.uncachedInputTokens, 150000);
-    assert.equal(burnRes.json.window5h.cacheReadTokens, 0);
-    assert.equal(burnRes.json.window5h.coldSwitches, 1);
-    assert.ok(burnRes.json.window5h.weightedBurnTokens > 150000);
-    const sp5 = burnRes.json.window5h.burnSplit;
-    assert.ok(sp5 && Math.abs(sp5.uncachedInputSharePct + sp5.cacheReadSharePct + sp5.outputSharePct - 100) <= 0.3);
-    assert.equal(burnRes.json.window7d.requests, 2);
-    assert.equal(burnRes.json.window7d.uncachedInputTokens, 155000);
-    assert.equal(burnRes.json.window7d.cacheReadTokens, 95000);
-    assert.equal(burnRes.json.window7d.coldSwitches, 1);
 
     // 2. Sessions, 181k ok vs 750k warn threshold, removed payload keys
     const sessList = await reqJson(baseUrl, '/api/sessions', { token: UI_TOKEN });
@@ -298,6 +261,9 @@ async function main() {
     }
     assert.ok(s181.json.recentRequests.length >= 1 && s181.json.recentRequests[0].shortModel);
     assert.ok(s181.json.topTools.some((t) => t.toolName === 'run_command'));
+    assert.ok(s181.json.topTools.some((t) => t.toolName === 'mcp:save_token_exec'));
+    assert.ok(s181.json.topTools.some((t) => t.toolName === 'mcp:chrome-devtools.take_snapshot'));
+    assert.equal(s181.json.topTools.some((t) => t.toolName === 'call_mcp_tool'), false);
 
     const s750 = await reqJson(baseUrl, `/api/session?id=${convHighId}`, { token: UI_TOKEN });
     assert.equal(s750.status, 200);
@@ -306,7 +272,7 @@ async function main() {
     console.log('PASS HUD 1-2: Slim UI/API, removed features absent, 181k ok vs 750k warn');
 
     // 3. Removed endpoints must return 404
-    for (const gone of ['/api/overview', '/api/hub/summary', '/api/hub/handoffs', '/api/hub/search?q=test', '/api/hub/memory']) {
+    for (const gone of ['/api/burn', '/api/overview', '/api/hub/summary', '/api/hub/handoffs', '/api/hub/search?q=test', '/api/hub/memory']) {
       const r = await reqJson(baseUrl, gone, { token: UI_TOKEN });
       assert.equal(r.status, 404, `Expected 404 for removed route ${gone}, got ${r.status}`);
     }

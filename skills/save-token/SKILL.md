@@ -1,6 +1,6 @@
 ---
 name: save-token
-description: Universal token-saving toolkit across AI coding and research agents (Antigravity, Claude Code, Codex, DeepSeek Harness, Cursor, Gemini CLI). Provides MCP tools `save_token_exec`, `save_token_poll`, `save_token_search`, `save_token_handoff`, `save_token_resume`, and `save_token_stats`. Use for multi-file/data work, external CLI compression, browser cost control, or 0-LLM cross-session handoff.
+description: Token-saving toolkit: batched JS sandbox (save_token_exec, save_token_poll), FTS5 search (save_token_search), 0-LLM handoff/resume, stats. Batch 3+ files/commands or >15KB data into ONE call; skip for single small reads/edits/short hooked commands.
 ---
 
 # Save Token (`save-token`)
@@ -16,15 +16,14 @@ description: Universal token-saving toolkit across AI coding and research agents
 
 ## 1. Universal Data, Code & CLI Rules
 
-- Use `save_token_exec` whenever inspecting **3+ files**, large codebases (`tools.repoMap(target, { focusFiles })` for Personalized PageRank map, `tools.outline(target)` + `tools.readSymbol(file, name)`, `tools.stripComments(code, file)`), filtering logs/JSON/CSV (`tools.compactData(raw)`), fetching/cleaning static web pages (`tools.fetchText(url)`), or running external CLIs via ``await $`...`.compact()``.
-- Keep bulky datasets in `state.<key>` (same session) or `tools.saveMemory(key, val)` (cross-session SQLite `kv_memory`), returning only counts/samples to chat.
-- Pass `intent` on `save_token_exec` when output may be large so SQLite FTS5 returns only matching chunks instead of dumping raw text.
+- **Native tools first for small/single ops:** For **1–2 small files**, targeted slices (`<= 150` lines), normal edits, or **1 short hooked command** (`git`, `npm test`, `pytest`, `tsc`, `eslint`, `gh`), use native `read_file`/`edit_file`/`write_file`/`run_command` directly (`PreToolUse` hook enforces Read-Dedup on unchanged slices, auto-clamps `>35KB` raw reads, compacts noisy CLI commands via 8-stage filter rules, and writes full failure logs to `tee/` on non-zero exits).
+- **Batch into `save_token_exec` (no micro-calls):** Use `save_token_exec` ONLY when batching **3+ files or commands into ONE script**, inspecting large codebases (`tools.repoMap`, `tools.outline`/`readSymbol`, `tools.stripComments`), filtering `>15KB` logs/JSON/CSV/API/DOM (`tools.compactData`, `tools.fetchText`) down to a compact (`<2–4KB`) summary, or running `10–300s` commands synchronously via ``await $`...`.compact()``. **Never chain 3+ tiny `save_token_exec` calls in a row** — merge related lookups into one script.
+- Keep bulky datasets in `state.<key>` (same session) or `tools.saveMemory(key, val)` (cross-session SQLite `kv_memory`), returning only counts/samples to chat, and pass `intent` when output may exceed `maxOutputChars` (default `4000`) so SQLite FTS5 returns only matching chunks.
 - Keep `mode: "readonly"` by default; verify edits with `dryRun: true` before `mode: "write"`.
-- For **1–2 small files**, use native file read/edit tools directly (`PreToolUse` hook enforces Read-Dedup on unchanged slices, auto-clamps >35KB raw reads, compacts noisy CLI commands via 8-stage filter rules, and writes full failure logs to `tee/` on non-zero exits).
 
 ## 2. External Tools -> CLI-First
 
-Prefer local CLIs inside `save_token_exec` over verbose external MCP schemas or raw shell dumps. Read `references/cli-first-guide.md` for `gh`, `git`, `ffmpeg`, `uvx mcp2cli`, `agent-browser`, and `.compact()` patterns.
+Prefer local CLIs (`gh`, `git`, `psql`, `ffmpeg`, `uvx mcp2cli`, `agent-browser`) or direct API scripts with field filtering over verbose external MCP schemas. Use `run_command` for a single short command; batch multi-step/noisy CLIs inside one `save_token_exec` call via ``await $`...`.compact()``. Read `references/cli-first-guide.md` for patterns.
 
 ## 3. Browser & Frontend-Direct Scoping
 
@@ -35,4 +34,4 @@ Prefer local CLIs inside `save_token_exec` over verbose external MCP schemas or 
 When context grows long (~60–80k+ tokens) or you want to switch to a fresh chat without losing state:
 1. Call `save_token_handoff({ title, goal, decisions, nextSteps, saveStateKeys, conversationId?, transcriptPath? })` (0 LLM tokens).
 2. On Antigravity, optionally run `scripts/handoff-new-chat.mjs --handoff "<filePath>" --title "<title>"` via shell to spawn the next conversation automatically; on other harnesses, start a fresh session and pass the `handoffId` or `.md` summary.
-3. In the new session, call `save_token_resume({ handoffId: "latest" })` (or `save_token_resume({ conversationId: "<id|prefix|latest>" })` if no handoff was saved yet — it auto-distills the old transcript into `.md` and reads it back), and use `save_token_search` / `tools.loadMemory` on demand. On Antigravity, the `Stop` hook (`save-token-idle-snapshot`) uses anchored delta distillation (0-LLM) when `fullyIdle: true`, `SessionStart` auto-loads the fresh snapshot, the HUD tracks KV-cache warmth + weighted 5h/7d burn (`GET /api/burn`), and `/save-token-terse` enables opt-in ultra-concise replies.
+3. In the new session, call `save_token_resume({ handoffId: "latest" })` (or `save_token_resume({ conversationId: "<id|prefix|latest>" })` if no handoff was saved yet — it auto-distills the old transcript into `.md` and reads it back), and use `save_token_search` / `tools.loadMemory` on demand. On Antigravity, the `Stop` hook (`save-token-idle-snapshot`) uses anchored delta distillation (0-LLM) when `fullyIdle: true`, `SessionStart` auto-loads the fresh snapshot, the HUD tracks KV-cache warmth + 0-LLM handoff/new-chat controls, and `/save-token-terse` enables opt-in ultra-concise replies.

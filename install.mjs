@@ -18,9 +18,13 @@ const END_MARK = "# END save-token";
 const CORE_ITEMS = [
   "server",
   "scripts",
+  "src",
+  "locales",
+  "assets",
   "skills",
   "rules",
   "plugin.json",
+  "mcp_config.json",
 ];
 
 function toPosix(p) {
@@ -36,8 +40,10 @@ function parseArgs(argv) {
     targets: ["auto"],
     dryRun: false,
     uninstall: false,
-    skipBrowser: process.env.SAVE_TOKEN_SKIP_BROWSER === "1",
+    purgeData: false,
+    withBrowser: process.env.SAVE_TOKEN_WITH_BROWSER === "1",
     skipHooks: process.env.SAVE_TOKEN_SKIP_HOOKS === "1",
+    withHud: process.env.SAVE_TOKEN_HUD === "1",
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -45,8 +51,11 @@ function parseArgs(argv) {
     if (a === "--help" || a === "-h") opts.help = true;
     else if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--uninstall") opts.uninstall = true;
-    else if (a === "--skip-browser") opts.skipBrowser = true;
+    else if (a === "--purge-data") opts.purgeData = true;
+    else if (a === "--with-browser") opts.withBrowser = true;
+    else if (a === "--skip-browser") opts.withBrowser = false;
     else if (a === "--skip-hooks") opts.skipHooks = true;
+    else if (a === "--with-hud") opts.withHud = true;
     else if (a === "--target" && argv[i + 1]) {
       opts.targets = argv[++i]
         .split(",")
@@ -61,7 +70,7 @@ function printHelp() {
   console.log(`save-token-install — Universal installer (Node >= 22.5, zero dependencies)
 
 Usage:
-  node install.mjs [--target <list>] [--dry-run] [--skip-browser] [--skip-hooks] [--uninstall]
+  node install.mjs [--target <list>] [--dry-run] [--with-browser] [--with-hud] [--skip-hooks] [--uninstall] [--purge-data]
 
 Targets:
   auto         Detect installed harnesses (default)
@@ -76,9 +85,12 @@ Targets:
 
 Options:
   --dry-run       Preview actions without writing files or running npm install
-  --skip-browser  Skip automatic global installation of agent-browser CLI
+  --with-browser  Opt-in global installation of agent-browser CLI
+  --with-hud      Opt-in Antigravity Context HUD (or SAVE_TOKEN_HUD=1; default off)
+  --skip-browser  Deprecated no-op (agent-browser is now opt-in by default)
   --skip-hooks    Skip wiring PreToolUse/BeforeTool/SessionStart hooks
-  --uninstall     Remove save-token files, hooks, and config blocks cleanly`);
+  --uninstall     Remove save-token files, hooks, and config blocks (preserves data/)
+  --purge-data    Also remove ~/.save-token/data (store.db, handoffs) on --uninstall`);
 }
 
 function detectTargets(home) {
@@ -94,8 +106,27 @@ function detectTargets(home) {
   return checks.filter(([, paths]) => paths.some((p) => fs.existsSync(p))).map(([name]) => name);
 }
 
-function copyTree(srcDir, dstDir, dryRun) {
+function pruneOrphanFiles(srcDir, dstDir) {
+  for (const entry of fs.readdirSync(dstDir, { withFileTypes: true })) {
+    const s = path.join(srcDir, entry.name);
+    const d = path.join(dstDir, entry.name);
+    if (!fs.existsSync(s)) {
+      try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+    } else if (entry.isDirectory() && fs.statSync(s).isDirectory()) {
+      pruneOrphanFiles(s, d);
+    }
+  }
+}
+
+function copyTree(srcDir, dstDir, dryRun, clean = false) {
   if (dryRun) return;
+  if (clean && fs.existsSync(dstDir)) {
+    try {
+      fs.rmSync(dstDir, { recursive: true, force: true });
+    } catch {
+      pruneOrphanFiles(srcDir, dstDir);
+    }
+  }
   fs.mkdirSync(dstDir, { recursive: true });
   fs.cpSync(srcDir, dstDir, { recursive: true, force: true });
 }
@@ -106,7 +137,9 @@ function installCoreBundle(dstDir, dryRun) {
   for (const item of CORE_ITEMS) {
     const src = path.join(REPO_ROOT, item);
     if (!fs.existsSync(src)) continue;
-    fs.cpSync(src, path.join(dstDir, item), { recursive: true, force: true });
+    const dst = path.join(dstDir, item);
+    if (fs.statSync(src).isDirectory()) copyTree(src, dst, false, true);
+    else fs.cpSync(src, dst, { force: true });
   }
 }
 
@@ -199,8 +232,8 @@ function ensureAgentBrowser(opts) {
     console.log(`agent-browser: already installed at ${existing}`);
     return;
   }
-  if (opts.skipBrowser) {
-    console.log("agent-browser: skipped (--skip-browser)");
+  if (!opts.withBrowser) {
+    console.log("agent-browser: skipped (opt-in; pass --with-browser to install)");
     return;
   }
   if (opts.dryRun) {
@@ -291,7 +324,7 @@ function removeOpenCodeMcp(filePath, dryRun) {
 function copySkillsList(dstSkillsRoot, dryRun) {
   for (const sk of SHARED_SKILLS) {
     const src = path.join(REPO_ROOT, "skills", sk);
-    if (fs.existsSync(src)) copyTree(src, path.join(dstSkillsRoot, sk), dryRun);
+    if (fs.existsSync(src)) copyTree(src, path.join(dstSkillsRoot, sk), dryRun, true);
   }
 }
 
@@ -313,11 +346,31 @@ function installForTargets(targets, home, opts) {
   const actions = [];
 
   const needsSharedCore = targets.some((t) => t !== "antigravity") || targets.length === 0;
+  const nonAgyTargets = ALL_TARGETS.filter((t) => t !== "antigravity");
+  const isRemovingAllNonAgy = nonAgyTargets.every((t) => targets.includes(t)) || targets.length === 0;
   if (needsSharedCore) {
     if (opts.uninstall) {
-      if (fs.existsSync(coreRoot) && !opts.dryRun) fs.rmSync(coreRoot, { recursive: true, force: true });
-      removeSkillsList(sharedSkillsRoot, opts.dryRun);
-      actions.push(`Removed shared core ${toPosix(coreRoot)} & skills ${toPosix(sharedSkillsRoot)}/*`);
+      if (!isRemovingAllNonAgy) {
+        actions.push(`Kept shared core ${toPosix(coreRoot)} (partial target uninstall; pass --target all to remove)`);
+      } else {
+        if (fs.existsSync(coreRoot) && !opts.dryRun) {
+          if (opts.purgeData) {
+            fs.rmSync(coreRoot, { recursive: true, force: true });
+          } else {
+            for (const item of CORE_ITEMS) {
+              const itemPath = path.join(coreRoot, item);
+              if (fs.existsSync(itemPath)) fs.rmSync(itemPath, { recursive: true, force: true });
+            }
+            try {
+              if (fs.readdirSync(coreRoot).length === 0) fs.rmdirSync(coreRoot);
+            } catch {}
+          }
+        }
+        removeSkillsList(sharedSkillsRoot, opts.dryRun);
+        actions.push(
+          `Removed shared core ${toPosix(coreRoot)} (${opts.purgeData ? "purged data" : "preserved data/"}) & skills ${toPosix(sharedSkillsRoot)}/*`
+        );
+      }
     } else {
       installCoreBundle(coreRoot, opts.dryRun);
       copySkillsList(sharedSkillsRoot, opts.dryRun);
@@ -379,15 +432,36 @@ function installForTargets(targets, home, opts) {
       } else {
         installCoreBundle(agyRoot, opts.dryRun);
         const agyHooksSrc = path.join(REPO_ROOT, "hooks.json");
-        if (fs.existsSync(agyHooksSrc) && !opts.dryRun) {
-          fs.copyFileSync(agyHooksSrc, path.join(agyRoot, "hooks.json"));
+        const agyHooksDst = path.join(agyRoot, "hooks.json");
+        if (!opts.skipHooks && fs.existsSync(agyHooksSrc) && !opts.dryRun) {
+          fs.copyFileSync(agyHooksSrc, agyHooksDst);
+        } else if (opts.skipHooks && !opts.dryRun) {
+          fs.rmSync(agyHooksDst, { force: true });
         }
-        const agySidecarsSrc = path.join(REPO_ROOT, "sidecars");
-        if (fs.existsSync(agySidecarsSrc)) copyTree(agySidecarsSrc, path.join(agyRoot, "sidecars"), opts.dryRun);
+        const hudSrc = path.join(REPO_ROOT, "sidecars", "context-hud");
+        const hudDst = path.join(agyRoot, "sidecars", "context-hud");
+        if (opts.withHud && fs.existsSync(hudSrc)) {
+          copyTree(hudSrc, hudDst, opts.dryRun, true);
+          actions.push("[antigravity] Context HUD enabled (opt-in)");
+        } else {
+          let hudRemoved = true;
+          if (!opts.dryRun && fs.existsSync(hudDst)) {
+            try {
+              fs.rmSync(hudDst, { recursive: true, force: true });
+            } catch {
+              hudRemoved = false;
+            }
+          }
+          actions.push(
+            hudRemoved
+              ? "[antigravity] Context HUD disabled (opt-in; pass --with-hud to enable)"
+              : "[antigravity] Context HUD disabled (old sidecars/context-hud locked by running host; reload/restart host to clean up)"
+          );
+        }
         const agyServer = toPosix(path.join(agyRoot, "server", "save-token-mcp.mjs"));
         writeJson(
           path.join(agyRoot, "mcp_config.json"),
-          { mcpServers: { "save-token": { command: nodeCmd, args: ["--no-warnings=ExperimentalWarning", agyServer] } } },
+          { mcpServers: { "save-token": { command: nodeCmd, args: ["--experimental-sqlite", "--no-warnings=ExperimentalWarning", agyServer] } } },
           opts.dryRun
         );
         actions.push(`[antigravity] Installed plugin -> ${toPosix(agyRoot)}`);

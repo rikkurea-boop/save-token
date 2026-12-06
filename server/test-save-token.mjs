@@ -146,6 +146,7 @@ async function main() {
     // Test 3: Tagged template `$` (.lines, .text, .json, .nothrow)
     const t3 = await server1.client.callTool("save_token_exec", {
       cwd: tempRoot,
+      mode: "write",
       code: `
         const lines = await $\`node -e "console.log('a\\\\nb')"\`.lines();
         const text = (await $\`node -e "console.log('hello')"\`.text()).trim();
@@ -162,6 +163,7 @@ async function main() {
     // Test 4: glob + grep + readMany + NODE_OPTIONS stripped
     const t4 = await server1.client.callTool("save_token_exec", {
       cwd: tempRoot,
+      mode: "write",
       code: `
         const files = await tools.glob("**/*.js");
         const hits = await tools.grep("OLD_TOKEN", { glob: "**/*.js" });
@@ -176,7 +178,7 @@ async function main() {
     assert.match(t4.content[0].text, /"envCheck": "STRIPPED"/);
     console.log("PASS Test 4: glob + grep + readMany & NODE_OPTIONS stripped");
 
-    // Test 5: readonly lock blocks write & edit
+    // Test 5: readonly lock blocks write, edit, shell, $, spawnBg, fetchText, saveMemory, index & path escape
     const blockedTarget = path.join(tempRoot, "src", "blocked.txt");
     const t5 = await server1.client.callTool("save_token_exec", {
       cwd: tempRoot,
@@ -185,7 +187,30 @@ async function main() {
     assert.equal(t5.isError, true);
     assert.match(t5.content[0].text, /Permission denied/);
     await assert.rejects(fs.stat(blockedTarget));
-    console.log("PASS Test 5: readonly lock rejects writes");
+
+    const t5Caps = await server1.client.callTool("save_token_exec", {
+      cwd: tempRoot,
+      code: `
+        const errs = [];
+        for (const [name, fn] of [
+          ["shell", () => tools.shell("echo nope")],
+          ["$", () => $\`echo nope\`],
+          ["spawnBg", () => tools.spawnBg("echo nope")],
+          ["fetchText", () => tools.fetchText("http://127.0.0.1:1/")],
+          ["saveMemory", () => tools.saveMemory("k", "v")],
+          ["index", () => tools.index("lbl", "txt")],
+          ["escape", () => tools.read("../outside.txt")],
+        ]) {
+          try { await fn(); } catch (e) { errs.push(name + ":" + e.message); }
+        }
+        return errs;
+      `,
+    });
+    assert.equal(t5Caps.isError, false, t5Caps.content[0].text);
+    for (const cap of ["shell:Permission denied", "$:Permission denied", "spawnBg:Permission denied", "fetchText:Permission denied", "saveMemory:Permission denied", "index:Permission denied", "escape:Permission denied"]) {
+      assert.ok(t5Caps.content[0].text.includes(cap), `Missing ${cap} in ${t5Caps.content[0].text}`);
+    }
+    console.log("PASS Test 5: readonly lock rejects writes, shell, net, memory & path escape");
 
     // Test 6: tools.edit & batchReplace dryRun / write
     const t6Dry = await server1.client.callTool("save_token_exec", {
@@ -244,6 +269,7 @@ async function main() {
     // Test 9: spawnBg + save_token_poll
     const t9Start = await server1.client.callTool("save_token_exec", {
       cwd: tempRoot,
+      mode: "write",
       code: `return tools.spawnBg("node -e \\"setTimeout(() => console.log('bg-ok-v3'), 200)\\"");`,
     });
     const jobId = t9Start.content[0].text.match(/"jobId":\s*"([^"]+)"/)[1];
@@ -263,6 +289,7 @@ async function main() {
     // Test 11: Parallel Promise.all
     const t11 = await server1.client.callTool("save_token_exec", {
       cwd: tempRoot,
+      mode: "write",
       code: `
         const [a, b] = await Promise.all([
           tools.shell("node -e \\"console.log('p1')\\""),
@@ -297,6 +324,7 @@ async function main() {
 
     const t13 = await server1.client.callTool("save_token_exec", {
       cwd: tempRoot,
+      mode: "write",
       code: `
         const noisy = "\\x1B[32mPASS test1\\x1B[0m\\nPASS test2\\nPASS test3\\nFAIL critical bug\\nlineA\\nlineA\\nlineA\\nlineA";
         const compacted = tools.compactOutput(noisy, "test");
@@ -494,6 +522,28 @@ async function main() {
       assert.ok(
         t16Warn.content[0].text.includes("WARN: output >=9KB"),
         `Expected >=9KB spill guard warning in footer, got: ${t16Warn.content[0].text.slice(-160)}`
+      );
+
+      const t16DefaultCap = await server4.client.callTool("save_token_exec", {
+        cwd: tempRoot,
+        code: `return "A".repeat(7000);`,
+      });
+      assert.equal(t16DefaultCap.isError, false);
+      assert.ok(t16DefaultCap.content[0].text.includes('INDEXED as "exec:'));
+      assert.ok(
+        t16DefaultCap.content[0].text.length <= 4250,
+        `Expected default 4000-char cap, got ${t16DefaultCap.content[0].text.length}`
+      );
+
+      const t16ErrCap = await server4.client.callTool("save_token_exec", {
+        cwd: tempRoot,
+        code: `throw new Error("E".repeat(6500));`,
+      });
+      assert.equal(t16ErrCap.isError, true);
+      assert.ok(t16ErrCap.content[0].text.includes("...[truncated]"));
+      assert.ok(
+        t16ErrCap.content[0].text.length <= 4250,
+        `Expected error 4000-char cap, got ${t16ErrCap.content[0].text.length}`
       );
       assert.equal(server4.client.stderrBuf, "", `Server 4 stderr: ${server4.client.stderrBuf}`);
     } finally {
@@ -835,7 +885,7 @@ async function main() {
         toolCall: { name: "run_command", args: { CommandLine: "git status" } },
       });
       assert.equal(rwCmd.decision, "allow");
-      assert.match(rwCmd.overwrite?.CommandLine || "", /compact-shell\.mjs.*--b64/);
+      assert.match(rwCmd.overwrite?.CommandLine || "", /compact-shell\.mjs.*-- git status/);
 
       const skipPipe = evaluatePreToolUse({
         toolCall: { name: "run_command", args: { CommandLine: "git status | grep foo" } },
@@ -1097,7 +1147,7 @@ async function main() {
         { conversationId: "conv-dedup", toolCall: { name: "read_file", args: { Path: dedupTarget, StartLine: 10, EndLine: 40 } } },
         dedupEnv
       );
-      assert.equal(r2.decision, "deny");
+      assert.equal(r2.decision, "allow");
       assert.match(r2.reason || "", /read-dedup/);
       const r3 = evaluatePreToolUse(
         { conversationId: "conv-dedup", toolCall: { name: "read_file", args: { Path: dedupTarget, StartLine: 10, EndLine: 40 } } },
@@ -1122,9 +1172,10 @@ async function main() {
       const execMapRes = await server6.client.request("tools/call", {
         name: "save_token_exec",
         arguments: {
+          cwd: mapRepoDir,
           mode: "readonly",
           code: `
-            const rm = await tools.repoMap(${JSON.stringify(mapRepoDir)}, { focusFiles: ["a.mjs"] });
+            const rm = await tools.repoMap(".", { focusFiles: ["a.mjs"] });
             const cd = tools.compactData(${JSON.stringify(bigRows)});
             const sc = tools.stripComments("// header\\nconst v = 'http://x';", "test.js");
             return { edgeCount: rm.edgeCount, top2: rm.files.slice(0, 2).map(f => f.path), mapTextHead: rm.text.split("\\n")[0], cdValid: JSON.parse(cd).length === 6, sc };
@@ -1223,7 +1274,7 @@ async function main() {
         { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git status" }, session_id: "c-sess-1" },
         claudeEnv
       );
-      assert.equal(claudeBash.hookSpecificOutput?.permissionDecision, "allow");
+      assert.equal(claudeBash.hookSpecificOutput?.permissionDecision, undefined);
       assert.match(claudeBash.hookSpecificOutput?.updatedInput?.command || "", /compact-shell\.mjs/);
 
       const claudeBigFile = path.join(tempRoot, "claude_big.txt");
@@ -1238,7 +1289,7 @@ async function main() {
         { hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: claudeBigFile, offset: 1, limit: 100 }, session_id: "c-sess-1" },
         claudeEnv
       );
-      assert.equal(claudeReadDup.hookSpecificOutput?.permissionDecision, "deny");
+      assert.notEqual(claudeReadDup.hookSpecificOutput?.permissionDecision, "deny");
 
       const geminiDeny = evaluatePreToolUse(
         { hook_event_name: "BeforeTool", tool_name: "read_file", tool_input: { path: "/tmp/.system_generated/logs/transcript.jsonl" } },

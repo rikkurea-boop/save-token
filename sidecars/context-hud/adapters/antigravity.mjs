@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
-import { usageDashboard } from '../vendor/agy-powertools/analytics.mjs';
 import { shortModelName } from '../vendor/agy-powertools/context.mjs';
 import { estimateCost } from '../vendor/agy-powertools/pricing.mjs';
 import { listRecentConversations, parseSessionData } from '../vendor/agy-powertools/session-parser.mjs';
@@ -232,95 +231,6 @@ export function createAntigravityAdapter({ appDataDir, pluginDataDir, pricingSto
     };
   }
 
-  function summarizeBurnWindow(requests, cutoffMs, rates) {
-    let requestsCount = 0;
-    let uncachedInputTokens = 0;
-    let cacheReadTokens = 0;
-    let outputTokens = 0;
-    let thinkingTokens = 0;
-    let coldSwitches = 0;
-    let estimatedCostUsd = 0;
-    let pricedCount = 0;
-    const modelCounts = new Map();
-
-    for (const r of requests) {
-      const ts = Number(r?.timestampMs);
-      if (!Number.isFinite(ts) || ts < cutoffMs) continue;
-      requestsCount += 1;
-      const inTok = Math.max(0, Number(r.inputTokens || 0));
-      const cacheTok = Math.max(0, Number(r.cacheReadTokens || 0));
-      const outTok = Math.max(0, Number(r.outputTokens || 0));
-      const thinkTok = Math.max(0, Number(r.thinkingTokens || 0));
-      uncachedInputTokens += inTok;
-      cacheReadTokens += cacheTok;
-      outputTokens += outTok;
-      thinkingTokens += thinkTok;
-
-      const totalIn = inTok + cacheTok;
-      const hitRatio = totalIn > 0 ? cacheTok / totalIn : 1;
-      if (inTok >= 80000 && hitRatio < 0.2) {
-        coldSwitches += 1;
-      }
-
-      const cost = estimateCost(r, rates);
-      if (cost != null && Number.isFinite(cost)) {
-        estimatedCostUsd += cost;
-        pricedCount += 1;
-      }
-
-      const mName = shortModelName(r.model || '') || viLabel(r.model, 'Không rõ');
-      modelCounts.set(mName, (modelCounts.get(mName) || 0) + 1);
-    }
-
-    const denom = uncachedInputTokens + cacheReadTokens;
-    const cacheHitPercent = denom > 0 ? Number(((cacheReadTokens / denom) * 100).toFixed(1)) : null;
-    let topModel = '';
-    let topCount = 0;
-    for (const [m, c] of modelCounts.entries()) {
-      if (c > topCount) {
-        topModel = m;
-        topCount = c;
-      }
-    }
-
-    const wIn = uncachedInputTokens;
-    const wCache = Math.round(cacheReadTokens * 0.1);
-    const wOut = (outputTokens + thinkingTokens) * 5;
-    const weightedBurnTokens = wIn + wCache + wOut;
-    const burnSplit = weightedBurnTokens > 0
-      ? {
-          uncachedInputSharePct: Number(((wIn / weightedBurnTokens) * 100).toFixed(1)),
-          cacheReadSharePct: Number(((wCache / weightedBurnTokens) * 100).toFixed(1)),
-          outputSharePct: Number(((wOut / weightedBurnTokens) * 100).toFixed(1)),
-        }
-      : { uncachedInputSharePct: 0, cacheReadSharePct: 0, outputSharePct: 0 };
-
-    return {
-      requests: requestsCount,
-      uncachedInputTokens,
-      cacheReadTokens,
-      outputTokens,
-      thinkingTokens,
-      cacheHitPercent,
-      coldSwitches,
-      estimatedCostUsd: pricedCount > 0 ? Number(estimatedCostUsd.toFixed(4)) : 0,
-      topModel,
-      weightedBurnTokens,
-      burnSplit,
-    };
-  }
-
-  function getQuotaBurn({ now = Date.now(), force = false } = {}) {
-    const dash = usageDashboard(appDataDir, { includeCli: false, force });
-    const requests = Array.isArray(dash?.requests) ? dash.requests : [];
-    const rates = pricingStore.get().rates || [];
-    return {
-      window5h: summarizeBurnWindow(requests, now - 5 * 3600 * 1000, rates),
-      window7d: summarizeBurnWindow(requests, now - 7 * 86400 * 1000, rates),
-      updatedAtMs: dash?.updatedAtMs || now,
-    };
-  }
-
   function getSession(convId) {
     const stamp = [
       statStamp(join(appDataDir, 'brain', convId, '.system_generated', 'logs', 'transcript_full.jsonl')),
@@ -464,7 +374,6 @@ export function createAntigravityAdapter({ appDataDir, pluginDataDir, pricingSto
     provider: 'antigravity',
     listSessions,
     getSession,
-    getQuotaBurn,
     getWatchTargets,
     createDistilledSummary,
   };

@@ -1,0 +1,17 @@
+{
+  "hook.guard.transcript": "[save-token] Đã chặn đọc thô transcript ({name}); hãy dùng save_token_resume({ branch }) hoặc save_token_search.",
+  "hook.guard.duplicate": "[save-token read-dedup] Tệp {file} ({range}) đã được đọc trong phiên này và chưa thay đổi; hãy tái sử dụng ngữ cảnh sẵn có.",
+  "hook.guard.fullFile": "toàn tệp",
+  "hook.session.header": "[Save Token External Cache] Có ngữ cảnh ngoài lưu theo nhánh/nhãn (0-LLM):",
+  "hook.session.recall": "Dùng save_token_resume({ branch }) hoặc save_token_search({ queries, branch, tags }) thay vì đọc lại lịch sử cũ.",
+  "hook.session.snapshot": "[Đã tự nạp snapshot mới nhất của nhánh \"{branch}\"{tags}]:",
+  "statusline.saved": "tiết kiệm",
+  "statusline.branch": "nhánh",
+  "statusline.context": "ctx",
+  "statusline.dbMissing": "thiếu DB",
+  "statusline.dbError": "lỗi DB",
+  "statusline.sqliteUnavailable": "SQLite readonly không hỗ trợ",
+  "statusline.contextNear": "sắp hết context",
+  "mcp.warning.spill": " | CẢNH BÁO: output >=9KB dễ bị tràn ra output.txt; hãy lọc trong JS hoặc giảm maxOutputChars",
+  "mcp.tip.indexed": " | Mẹo: truyền intent:\"<từ khóa>\" hoặc gọi save_token_search({source:\"{label}\",queries:[...]})"
+}

@@ -33,7 +33,7 @@ Works across **Antigravity**, **Claude Code**, **Codex**, **DeepSeek Harness (`d
 - **RTK Log Compactor + Reversible CCR Receipts:** Compresses git/test/build/log spam, supports `.save-token/filters.json`, saves raw logs on failures (`>= 500B`) or heavily compressed outputs (`>= 8KB`, `>= 50%` saved) with a rotating `| full=<path>` receipt.
 - **Read-Dedup Guard:** Prevents wasting tokens re-reading unchanged `>= 4KB` files/slices within 20 minutes (with a 2-minute second-attempt bypass to avoid deadlocks).
 - **Multi-Format Anchored Delta Distiller:** Incrementally distills transcripts from **Antigravity**, **Claude Code**, **Codex CLI**, and generic JSONL chats with 0 LLM tokens, preserving 5 semantic anchors (*Goal, Decisions, Rejected/Constraints, Files/Symbols, Tests/Errors*).
-- **Opt-In Terse Output Skill (`skills/save-token-terse`) & Antigravity Context HUD:** Zero baseline prompt-cache overhead (`AGENTS.md` untouched) plus HUD KV-cache warmth timer and 5h/7d weighted burn split (`GET /api/burn`).
+- **Opt-In Terse Output Skill (`skills/save-token-terse`) & Antigravity Context HUD:** Zero baseline prompt-cache overhead (`AGENTS.md` untouched) plus HUD KV-cache warmth timer and 0-LLM handoff/new-chat controls.
 
 ---
 

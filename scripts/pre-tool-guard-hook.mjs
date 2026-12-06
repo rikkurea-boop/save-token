@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveDataDir } from "./storage-paths.mjs";
+import { createTranslator } from "../src/core/i18n.mjs";
 
 const LARGE_FILE_CAP_BYTES = 35 * 1024;
 const DEDUP_MIN_BYTES = 4096;
@@ -106,6 +107,7 @@ function writeDedupStore(statePath, store) {
 }
 
 function handleReadFile(args, payload = {}, env = process.env) {
+  const { t } = createTranslator({ env, argv: [] });
   const rawPath = String(args.Path ?? args.path ?? "").trim();
   if (!rawPath) return { decision: "allow" };
 
@@ -121,8 +123,7 @@ function handleReadFile(args, payload = {}, env = process.env) {
     if (!validSmallSlice) {
       return {
         decision: "deny",
-        reason:
-          "[save-token] Chặn đọc thô transcript*.jsonl để bảo vệ context. Hãy dùng save_token_resume({ conversationId }) hoặc scripts/distill-chat.mjs --query.",
+        reason: t("hook.guard.transcript", { name: basename(rawPath) }),
       };
     }
   }
@@ -145,6 +146,7 @@ function handleReadFile(args, payload = {}, env = process.env) {
       ? (Number.isFinite(Number(endLine)) ? Number(endLine) : Number.MAX_SAFE_INTEGER)
       : (clampToPreview ? 150 : Number.MAX_SAFE_INTEGER);
 
+    let advisory = "";
     if (String(env?.SAVE_TOKEN_READ_DEDUP || "").toLowerCase() !== "off" && st.size >= DEDUP_MIN_BYTES) {
       const statePath = join(resolvePluginDataDir(env), "read-dedup-state.json");
       const convKey = String(payload?.conversationId || payload?.conversation_id || payload?.session_id || payload?.cwd || "default");
@@ -167,18 +169,13 @@ function handleReadFile(args, payload = {}, env = process.env) {
 
       if (matchIdx >= 0) {
         const prev = bucket[matchIdx];
-        const allowSecondTry = prev.lastDeniedAt && now - Number(prev.lastDeniedAt) <= DEDUP_SECOND_TRY_MS;
-        if (!allowSecondTry) {
-          bucket[matchIdx] = { ...prev, lastDeniedAt: now };
-          store[convKey] = bucket.slice(-150);
-          writeDedupStore(statePath, store);
-          const rangeLabel = effEnd === Number.MAX_SAFE_INTEGER ? "toàn tệp" : `${effStart}-${effEnd}`;
-          return {
-            decision: "deny",
-            reason: `[save-token read-dedup] Tệp ${basename(posixPath)} (${rangeLabel}) đã được đọc trong phiên này và chưa thay đổi trên đĩa. Dùng lại ngữ cảnh đã đọc, đổi dải dòng, hoặc gọi lại lần nữa nếu thực sự cần nạp lại.`,
-          };
+        const lastWarned = Number(prev.lastDeniedAt || 0);
+        const shouldWarn = !lastWarned || now - lastWarned >= DEDUP_SECOND_TRY_MS;
+        if (shouldWarn) {
+          const rangeLabel = effEnd === Number.MAX_SAFE_INTEGER ? t("hook.guard.fullFile") : `${effStart}-${effEnd}`;
+          advisory = t("hook.guard.duplicate", { file: basename(posixPath), range: rangeLabel });
         }
-        bucket[matchIdx] = { ...prev, readAt: now, lastDeniedAt: 0 };
+        bucket[matchIdx] = { ...prev, readAt: now, lastDeniedAt: shouldWarn ? now : lastWarned };
         store[convKey] = bucket.slice(-150);
         writeDedupStore(statePath, store);
       } else {
@@ -200,12 +197,14 @@ function handleReadFile(args, payload = {}, env = process.env) {
     if (clampToPreview) {
       return {
         decision: "allow",
+        ...(advisory ? { reason: advisory } : {}),
         overwrite: {
           StartLine: 1,
           EndLine: 150,
         },
       };
     }
+    return advisory ? { decision: "allow", reason: advisory } : { decision: "allow" };
   } catch {
     return { decision: "allow" };
   }
@@ -225,11 +224,10 @@ function handleRunCommand(args) {
 
   const selfDir = dirname(fileURLToPath(import.meta.url));
   const compactScript = toPosix(join(selfDir, "compact-shell.mjs"));
-  const b64 = Buffer.from(cmd, "utf8").toString("base64");
   return {
     decision: "allow",
     overwrite: {
-      CommandLine: `node --no-warnings=ExperimentalWarning "${compactScript}" --b64 ${b64}`,
+      CommandLine: `node --no-warnings=ExperimentalWarning "${compactScript}" -- ${cmd}`,
     },
   };
 }
@@ -254,7 +252,6 @@ function evaluateClaudePreToolUse(payload, env) {
       return {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
-          permissionDecision: "allow",
           updatedInput: { ...input, command: cmdRes.overwrite.CommandLine },
         },
       };

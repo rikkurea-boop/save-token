@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { resolveDbPath } from './storage-paths.mjs';
+import { createTranslator } from '../src/core/i18n.mjs';
 
 function toPosix(p) {
   return String(p || '').replace(/\\/g, '/');
@@ -143,21 +144,26 @@ export function buildSessionStartOutput(input = {}, env = process.env) {
       return `- ${b.branch}${tagsList.length ? ` [${tagsList.join(',')}]` : ''}${b.title ? `: ${b.title}` : ''}${pHint}`;
     });
 
+    const { t } = createTranslator({ env, argv: [] });
     const parts = [
-      '[Save Token External Cache] Co ngu canh ngoai luu theo nhanh/nhan (0-LLM):',
+      t('hook.session.header'),
       ...branchLines,
-      'Dung save_token_resume({ branch }) hoac save_token_search({ queries, branch, tags }) de nap dung nhanh can thiet thay vi doc lai lich su cu.',
+      t('hook.session.recall'),
     ];
 
     const top = ranked[0];
     const autoLoadMin = Math.max(5, Number(env.SAVE_TOKEN_AUTOLOAD_MINUTES) || 45);
     const ageMs = Date.now() - (top?.createdAt || 0);
     const isFreshWorkspace = top?.matchesWorkspace && ageMs >= 0 && ageMs <= autoLoadMin * 60 * 1000;
-    const isRecentAutoSwitch = (top?.tags.has('idle-auto') || top?.tags.has('auto-switch')) && ageMs >= 0 && ageMs <= 15 * 60 * 1000;
+    const isRecentAutoSwitch =
+      (workspaceHints.size === 0 || top?.matchesWorkspace) &&
+      (top?.tags.has('idle-auto') || top?.tags.has('auto-switch')) &&
+      ageMs >= 0 &&
+      ageMs <= 15 * 60 * 1000;
     if (top && top.summaryMd && (isFreshWorkspace || isRecentAutoSwitch)) {
       const topTags = [...top.tags].slice(0, 6).join(',');
       const snap = top.summaryMd.replace(/\r\n/g, '\n').trim().slice(0, 1600);
-      parts.push('', `[Auto-Loaded Snapshot: ${top.branch}${topTags ? ` (${topTags})` : ''}]`, snap);
+      parts.push('', t('hook.session.snapshot', { branch: top.branch, tags: topTags ? ` (${topTags})` : '' }), snap);
     }
 
     const msg = parts.join('\n').slice(0, 2600);

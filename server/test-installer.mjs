@@ -10,8 +10,8 @@ const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INSTALLER = path.resolve(__dirname, "../install.mjs");
 
-async function runInstaller(args, fakeHome, { clearPath = false, skipBrowser = true } = {}) {
-  const env = { ...process.env, SAVE_TOKEN_HOME: fakeHome, SAVE_TOKEN_SKIP_BROWSER: skipBrowser ? "1" : "0" };
+async function runInstaller(args, fakeHome, { clearPath = false, withBrowser = false } = {}) {
+  const env = { ...process.env, SAVE_TOKEN_HOME: fakeHome, SAVE_TOKEN_WITH_BROWSER: withBrowser ? "1" : "0" };
   if (clearPath) {
     for (const k of Object.keys(env)) {
       if (/^path$/i.test(k)) delete env[k];
@@ -87,12 +87,13 @@ async function main() {
     const allRes = await runInstaller(["--target", "all"], fakeHome);
     assert.match(allRes.stdout, /antigravity, claude, codex, dsh, cursor, gemini-cli, opencode/);
 
-    // Verify Antigravity
+    // Verify Antigravity (HUD opt-in: absent by default)
     const agyMcp = JSON.parse(
       await fs.readFile(path.join(fakeHome, ".gemini", "config", "plugins", "save-token", "mcp_config.json"), "utf8")
     );
-    assert.ok(agyMcp.mcpServers["save-token"].args[1].endsWith("/save-token-mcp.mjs"));
+    assert.ok(agyMcp.mcpServers["save-token"].args.at(-1).endsWith("/save-token-mcp.mjs"));
     assert.equal(await exists(path.join(fakeHome, ".gemini", "config", "plugins", "save-token", "hooks.json")), true);
+    assert.equal(await exists(path.join(fakeHome, ".gemini", "config", "plugins", "save-token", "sidecars", "context-hud")), false);
 
     // Verify Claude Code preserves existing keys, installs 3 skills & hooks
     const claudeCfg = JSON.parse(await fs.readFile(path.join(fakeHome, ".claude.json"), "utf8"));
@@ -145,9 +146,13 @@ async function main() {
     const claudeSettings2 = JSON.parse(await fs.readFile(path.join(fakeHome, ".claude", "settings.json"), "utf8"));
     assert.equal(claudeSettings2.hooks.PreToolUse.length, 2);
 
-    // 4. Uninstall cleanly removes save-token MCP, 3 skills & save-token hooks while preserving user hooks/settings
+    // 4. Uninstall cleanly removes save-token MCP, 3 skills & save-token hooks while preserving user hooks/settings & ~/.save-token/data/
+    const dataDir = path.join(fakeHome, ".save-token", "data");
+    await fs.mkdir(dataDir, { recursive: true });
+    await fs.writeFile(path.join(dataDir, "store.db"), "sqlite-keep-me", "utf8");
     await runInstaller(["--uninstall", "--target", "all"], fakeHome);
-    assert.equal(await exists(path.join(fakeHome, ".save-token")), false);
+    assert.equal(await exists(path.join(fakeHome, ".save-token", "server")), false);
+    assert.equal(await exists(path.join(dataDir, "store.db")), true);
     for (const sk of ["save-token", "save-token-terse", "lean-review"]) {
       assert.equal(await exists(path.join(fakeHome, ".claude", "skills", sk)), false);
       assert.equal(await exists(path.join(fakeHome, ".agents", "skills", sk)), false);
@@ -181,21 +186,21 @@ async function main() {
     assert.equal(await exists(path.join(fakeEmptyHome, ".save-token", "server", "save-token-mcp.mjs")), true);
     assert.equal(await exists(path.join(fakeEmptyHome, ".agents", "skills", "save-token", "SKILL.md")), true);
 
-    // 6. Default agent-browser auto-install behavior (unless --skip-browser or already on PATH)
-    if (process.platform !== "darwin") {
-      const defBrowser = await runInstaller(["--target", "all", "--dry-run"], fakeEmptyHome, {
-        clearPath: true,
-        skipBrowser: false,
-      });
-      assert.match(defBrowser.stdout, /would install globally via/);
-    }
-    const skipFlag = await runInstaller(["--target", "all", "--dry-run", "--skip-browser"], fakeEmptyHome, {
+    // 6. Opt-in agent-browser installation (--with-browser required; skipped by default)
+    const defaultBrowser = await runInstaller(["--target", "all", "--dry-run"], fakeEmptyHome, {
       clearPath: true,
-      skipBrowser: false,
+      withBrowser: false,
     });
-    assert.match(skipFlag.stdout, /skipped \(--skip-browser\)|already installed/);
+    assert.match(defaultBrowser.stdout, /skipped \(opt-in|already installed/);
+    if (process.platform !== "darwin") {
+      const optInBrowser = await runInstaller(["--target", "all", "--dry-run", "--with-browser"], fakeEmptyHome, {
+        clearPath: true,
+        withBrowser: false,
+      });
+      assert.match(optInBrowser.stdout, /would install globally via/);
+    }
 
-    console.log("ALL INSTALLER TESTS PASSED (7 PLATFORMS + HOOKS + 3 SKILLS + IDEMPOTENCY + UNINSTALL + AUTO + DEFAULT BROWSER)");
+    console.log("ALL INSTALLER TESTS PASSED (7 PLATFORMS + HOOKS + 3 SKILLS + IDEMPOTENCY + UNINSTALL + AUTO + OPT-IN BROWSER)");
   } finally {
     await fs.rm(fakeHome, { recursive: true, force: true });
     await fs.rm(fakeEmptyHome, { recursive: true, force: true });

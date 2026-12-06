@@ -33,7 +33,7 @@ Hoạt động trên **Antigravity**, **Claude Code**, **Codex**, **DeepSeek Har
 - **Nén log kiểu RTK + Biên lai khôi phục Reversible CCR:** Lọc log test/git/build, hỗ trợ `.save-token/filters.json`, tự lưu raw log khi lỗi (`>= 500B`) hoặc khi nén sâu (`>= 8KB`, giảm `>= 50%`) kèm `| full=<đường dẫn>`.
 - **Chặn đọc lặp (`Read-Dedup Guard`):** Chặn đọc lại cùng vùng tệp `>= 4KB` chưa thay đổi trong 20 phút (cho phép gọi lại lần 2 trong 2 phút để tránh kẹt).
 - **Chưng cất Delta có Neo đa định dạng:** Tích lũy theo bước từ log **Antigravity**, **Claude Code**, **Codex CLI** và JSONL tổng quát với 0 token LLM, giữ chắc 5 neo (*Mục tiêu, Quyết định, Phương án loại, Tệp & Symbol, Trạng thái test/lỗi*).
-- **Skill trả lời siêu gọn Opt-in (`skills/save-token-terse`) & Context HUD:** Không làm tăng chi phí nền KV prompt cache mặc định; HUD có đồng hồ độ ấm KV-cache và phân tách tiêu hao 5h/7d theo trọng số (`/api/burn`).
+- **Skill trả lời siêu gọn Opt-in (`skills/save-token-terse`) & Context HUD:** Không làm tăng chi phí nền KV prompt cache mặc định; HUD có đồng hồ độ ấm KV-cache cùng nút Handoff 0-LLM / Mở chat mới.
 
 ---
 

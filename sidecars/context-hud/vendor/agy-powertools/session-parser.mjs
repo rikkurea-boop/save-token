@@ -1,12 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { contextSnapshot, modelContexts, shortModelName } from './context.mjs';
 import { readDatabase } from './database.mjs';
 import { requestEvents } from './analytics.mjs';
 import { modelIdentity, resolveRequestSpeed, robustPeakTps } from './dashboard.mjs';
-import { readProgress, resolveTurnExecution } from './progress.mjs';
 
 export const getAppDataDir = () => process.env.ANTIGRAVITY_APP_DATA_DIR || join(homedir(), '.gemini', 'antigravity');
 const validId = id => typeof id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id);
@@ -52,6 +50,13 @@ export function resolveConversationId(requestedId, { appDataDir } = {}) {
   return listRecentConversations({ appDataDir: dir })[0]?.conversationId || '';
 }
 
+function compactMcpServer(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const dup = s.match(/^(.+)_\1$/);
+  return dup ? dup[1] : s;
+}
+
 function classify(call) {
   const name = call?.name || 'tool';
   const args = Object.fromEntries(Object.entries(call?.args || {}).map(([key, value]) => {
@@ -60,21 +65,31 @@ function classify(call) {
   }));
   const path = args.Path || args.AbsolutePath || args.DirectoryPath || args.TargetFile || '';
   const file = basename(String(path).replace(/\\/g, '/'));
-  let groupKey = 'other', groupLabel = '工具调用', itemLabel = name;
+  let groupKey = 'other', groupLabel = '工具调用', itemLabel = name, toolName = name;
   if (/run_command|command_status/.test(name)) { groupKey = 'commands'; groupLabel = '命令'; itemLabel = args.toolSummary || args.CommandLine || name; }
   else if (/read_file|view_file|list_dir/.test(name)) { groupKey = 'reads'; groupLabel = '文件读取'; itemLabel = file || name; }
   else if (/write_file|edit_file|replace_file/.test(name)) { groupKey = 'edits'; groupLabel = '文件修改'; itemLabel = file || name; }
   else if (/search|find_by_name/.test(name)) { groupKey = 'searches'; groupLabel = '搜索'; itemLabel = args.query || args.Query || args.Pattern || name; }
-  return { groupKey, groupLabel, itemLabel: String(itemLabel), detailTitle: args.CommandLine || path || JSON.stringify(args), toolName: name };
+  else if (name === 'call_mcp_tool') {
+    const mcpTool = String(args.ToolName || args.toolName || args.tool_name || '').trim();
+    const mcpServer = compactMcpServer(args.ServerName || args.serverName || args.server_name || '');
+    if (mcpTool) {
+      const normServer = mcpServer.replace(/-/g, '_');
+      toolName = mcpServer && !mcpTool.startsWith(mcpServer) && !mcpTool.startsWith(normServer)
+        ? `mcp:${mcpServer}.${mcpTool}`
+        : `mcp:${mcpTool}`;
+      itemLabel = toolName;
+    }
+  }
+  return { groupKey, groupLabel, itemLabel: String(itemLabel), detailTitle: args.CommandLine || path || JSON.stringify(args), toolName };
 }
 
-export function parseSessionData(requestedId, { includeSessions = true, strict = false, execution = null, appDataDir } = {}) {
+export function parseSessionData(requestedId, { includeSessions = true, strict = false, appDataDir } = {}) {
   const dir = appDataDir || getAppDataDir();
   const conversationId = strict && !requestedId ? '' : resolveConversationId(requestedId, { appDataDir: dir });
   const sessions = includeSessions ? listRecentConversations({ appDataDir: dir }) : [];
   const steps = conversationId ? readLines(transcriptPath(conversationId, dir)) : [];
   const database = conversationId ? readDatabase(dir, conversationId) : null;
-  const hookEvents = conversationId ? ['telemetry.jsonl', 'powertools-telemetry.jsonl'].flatMap(name => readLines(join(dir, 'brain', conversationId, '.system_generated', 'logs', name))) : [];
   const turns = [];
   let turn, modelName = '';
   let latestInput = 0, latestCache = 0, latestOutput = 0;
@@ -156,7 +171,6 @@ export function parseSessionData(requestedId, { includeSessions = true, strict =
     }
     if (turn && step.type === 'ERROR_MESSAGE') turn.status = 'error';
   }
-  if (turns.length) turns[turns.length - 1] = resolveTurnExecution(turns.at(-1), execution, conversationId, steps);
   for (let i = 0; i < turns.length; i++) {
     const t = turns[i];
     if (i < turns.length - 1 && t.status === 'running') t.status = 'stopped';
@@ -288,7 +302,7 @@ export function parseSessionData(requestedId, { includeSessions = true, strict =
     if (groupPeak != null && (peakTps == null || groupPeak > peakTps)) peakTps = groupPeak;
   }
   return {
-    conversationId, sessions, modelName: modelName || '未知模型', hookEventsCount: hookEvents.length,
+    conversationId, sessions, modelName: modelName || '未知模型',
     contextWindow: {
       ...context,
       ...multiModel,
@@ -309,35 +323,6 @@ export function parseSessionData(requestedId, { includeSessions = true, strict =
       totalTokens: totalInputAndCache + totalOutput, inputTokens: totalInput,
       cacheReadTokens: totalCache, outputTokens: totalOutput,
       cacheHitPercent: totalInputAndCache > 0 ? Number((totalCache / totalInputAndCache * 100).toFixed(1)) : null
-    }, turns, requests, errors, progress: readProgress(dir, conversationId, turns, steps, Date.now(), database, execution)
-  };
-}
-
-export function exportTranscript(conversationId, targetTurnNumber, { appDataDir } = {}) {
-  const dir = appDataDir || getAppDataDir();
-  if (!validId(conversationId) || !existsSync(transcriptPath(conversationId, dir))) throw new Error('找不到源会话');
-  const data = parseSessionData(conversationId, { includeSessions: false, appDataDir: dir });
-  const turnNumber = targetTurnNumber ?? data.turns.length;
-  if (!Number.isInteger(turnNumber) || turnNumber < 1 || turnNumber > data.turns.length) throw new Error('轮次不存在');
-  const next = data.turns[turnNumber];
-  const steps = readLines(transcriptPath(conversationId, dir)).filter(s => !next || s.step_index < next.stepIndexStart);
-  const lines = ['# 会话上下文', `源会话: ${conversationId}`, `截至轮次: ${turnNumber}`, ''];
-  for (const step of steps) {
-    if (step.type === 'USER_INPUT') lines.push('## 用户', cleanPrompt(step.content), '');
-    else if (step.type === 'PLANNER_RESPONSE') {
-      if (step.content) lines.push('## 助手', step.content, '');
-      if (step.tool_calls?.length) lines.push('## 工具调用', JSON.stringify(step.tool_calls, null, 2), '');
-    } else if (step.type === 'GENERIC' || step.type === 'ERROR_MESSAGE') lines.push(`## ${step.type === 'GENERIC' ? '工具结果' : '错误'}`, step.content || '', '');
-  }
-  const markdownTranscript = lines.join('\n');
-  const scratchDir = join(dir, 'brain', conversationId, 'scratch');
-  mkdirSync(scratchDir, { recursive: true });
-  const stem = `branch-turn-${turnNumber}-${randomUUID()}`;
-  const snapshotPath = join(scratchDir, `${stem}.md`), rawSnapshotPath = join(scratchDir, `${stem}.jsonl`);
-  writeFileSync(snapshotPath, markdownTranscript, 'utf8');
-  writeFileSync(rawSnapshotPath, steps.map(s => JSON.stringify(s)).join('\n') + '\n', 'utf8');
-  return {
-    snapshotPath, rawSnapshotPath, markdownTranscript,
-    turnNumber
+    }, turns, requests, errors
   };
 }

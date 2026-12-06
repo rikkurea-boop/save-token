@@ -236,7 +236,21 @@ export function createHudServer(options = {}) {
     }
   }
 
+  const allowControl = options.allowControl ?? (process.env.SAVE_TOKEN_HUD_ALLOW_CONTROL !== '0');
+
+  function isLoopbackOrigin(origin) {
+    if (!origin) return true;
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol === 'vscode-webview:' || parsed.protocol === 'antigravity:') return true;
+      return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '::1';
+    } catch {
+      return false;
+    }
+  }
+
   function isAuthorized(req, url) {
+    if (!isLoopbackOrigin(req.headers.origin)) return false;
     if (!uiToken) return true;
     const headerTok = String(req.headers['x-antigravity-sidecar-token'] || req.headers['x-sidecar-token'] || '').trim();
     const auth = String(req.headers.authorization || '');
@@ -427,16 +441,6 @@ export function createHudServer(options = {}) {
       return;
     }
 
-    if (req.method === 'GET' && pathname === '/api/burn') {
-      try {
-        const force = url.searchParams.get('force') === '1';
-        sendJson(res, 200, adapter.getQuotaBurn({ force }));
-      } catch (err) {
-        sendJson(res, 500, { error: err?.message || 'burn_failed' });
-      }
-      return;
-    }
-
     if (req.method === 'POST' && pathname === '/api/handoff') {
       try {
         const body = await readJsonBody(req, MAX_BODY_BYTES);
@@ -507,6 +511,10 @@ export function createHudServer(options = {}) {
     }
 
     if (req.method === 'POST' && pathname === '/_sidecar/new-conversation') {
+      if (!allowControl) {
+        sendJson(res, 403, { error: 'control_disabled' });
+        return;
+      }
       try {
         const body = await readJsonBody(req, MAX_BODY_BYTES);
         const message = String(body.message || '').trim();
@@ -555,6 +563,10 @@ export function createHudServer(options = {}) {
     }
 
     if (req.method === 'POST' && pathname === '/_sidecar/send-message') {
+      if (!allowControl) {
+        sendJson(res, 403, { error: 'control_disabled' });
+        return;
+      }
       try {
         const body = await readJsonBody(req, MAX_BODY_BYTES);
         const convId = String(body.conversationId || '').trim();

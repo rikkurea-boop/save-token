@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "save-token": {
+      "command": "node",
+      "args": [
+        "--experimental-sqlite",
+        "--no-warnings=ExperimentalWarning",
+        "${PLUGIN_ROOT}/server/save-token-mcp.mjs"
+      ],
+      "env": {
+        "PLUGIN_DATA": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}
