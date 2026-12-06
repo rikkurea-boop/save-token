@@ -1256,7 +1256,7 @@ async function main() {
       // 23d: Cross-platform SessionStart output (Claude/Gemini vs Antigravity)
       const ssDbPath = path.join(tempRoot, "ss-multi", "store.db");
       await fs.mkdir(path.dirname(ssDbPath), { recursive: true });
-      const { createHandoffStore } = await import(pathToFileURL(path.resolve(__dirname, "../sidecars/context-hud/handoff-store.mjs")).href);
+      const { createHandoffStore } = await import(pathToFileURL(path.resolve(__dirname, "../scripts/handoff-store.mjs")).href);
       const ssStore = createHandoffStore({ dbPath: ssDbPath, handoffDir: path.join(path.dirname(ssDbPath), "handoffs"), progressDir: path.join(path.dirname(ssDbPath), "progress") });
       ssStore.saveHandoff({ conversationId: "ss-conv-1", title: "Multi test", project: mapRepoDir, branch: "feat-multi", tags: ["mcp"], summaryMd: "# Summary\nReady" });
       ssStore.close();

@@ -13,7 +13,7 @@ Hoạt động trên **Antigravity**, **Claude Code**, **Codex**, **DeepSeek Har
 | Nền tảng | Vị trí cấu hình, Hooks & Skill | Lệnh cài đặt |
 | :--- | :--- | :--- |
 | **Tự động nhận diện (Khuyên dùng)** | Tự quét công cụ có sẵn + cài `~/.save-token` & 3 skill dùng chung (`save-token`, `save-token-terse`, `lean-review`) | `node install.mjs` |
-| **Antigravity** | `~/.gemini/config/plugins/save-token` (`plugin.json`, `mcp_config.json`, `hooks.json`, `sidecars/context-hud`, `skills/`, `rules/`) | `node install.mjs --target antigravity` |
+| **Antigravity** | `~/.gemini/config/plugins/save-token` (`plugin.json`, `mcp_config.json`, `hooks.json`, `skills/`, `rules/`) | `node install.mjs --target antigravity` |
 | **Claude Code** | `~/.claude.json` (`mcpServers.save-token`) + `~/.claude/settings.json` (hooks `PreToolUse`, `SessionStart`) + `~/.claude/skills/*` | `node install.mjs --target claude` |
 | **Codex** | `~/.codex/config.toml` (`[mcp_servers.save-token]`) + `~/.agents/skills/*` | `node install.mjs --target codex` |
 | **DeepSeek Harness (`dsh`)** | `~/.agents/skills/*` + `~/.dsh/save-token.cordis.yml` + `~/.dsh/save-token.AGENTS.md` | `node install.mjs --target dsh` |
@@ -75,3 +75,10 @@ Khi chạy `node install.mjs`, bộ cài đặt **tự động cài [`agent-brow
 - **Tác giả:** [Rikku_desu~](https://github.com/rikkurea-boop)
 - **Kho mã nguồn:** [https://github.com/rikkurea-boop/save-token](https://github.com/rikkurea-boop/save-token)
 - **Giấy phép:** [MIT](./LICENSE)
+
+### Statusline và HUD (opt-in)
+
+- HUD mặc định tắt khi chạy installer; bật bằng `node install.mjs --target antigravity --with-hud` hoặc `SAVE_TOKEN_HUD=1`. Chạy lại không opt-in để gỡ HUD đã cài, sau đó tải lại host. Handoff/Stop hook không phụ thuộc HUD.
+- Chạy `node --no-warnings=ExperimentalWarning scripts/statusline.mjs --lang vi` hoặc thêm `--json`. Không gọi MCP/LLM. Số liệu là byte tiết kiệm gộp theo sự kiện trong DB (1 KB = 1000 byte), không phải token billing ròng.
+- Đặt `SAVE_TOKEN_CONTEXT_LIMIT` theo giới hạn context thực; truyền `--context-used N` hoặc `SAVE_TOKEN_CONTEXT_USED` từ host, hoặc dùng `ANTIGRAVITY_CONVERSATION_ID` để đọc tối đa 64 KiB đuôi transcript. Chỉ cảnh báo từ 80%; dữ liệu không rõ hiển thị ?. Nhánh ưu tiên `SAVE_TOKEN_BRANCH`, handoff đúng conversation ID, rồi Git hiện tại.
+- Node 22.5–22.11 không có chế độ SQLite readonly được hỗ trợ ở đây: statusline báo không khả dụng thay vì mở DB ghi. Node 22.12 cần `--experimental-sqlite`; khuyến nghị Node 22.13+.

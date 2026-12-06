@@ -20,10 +20,11 @@
   "scripts": {
     "start": "node --no-warnings=ExperimentalWarning server/save-token-mcp.mjs",
     "install:auto": "node install.mjs --target auto",
-    "test": "node --no-warnings=ExperimentalWarning server/test-save-token.mjs && node --no-warnings=ExperimentalWarning server/test-installer.mjs && node --no-warnings=ExperimentalWarning sidecars/context-hud/test-hud.mjs",
+    "test": "node --no-warnings=ExperimentalWarning server/test-save-token.mjs && node --no-warnings=ExperimentalWarning server/test-installer.mjs && node --no-warnings=ExperimentalWarning sidecars/context-hud/test-hud.mjs && node --no-warnings=ExperimentalWarning server/test-statusline.mjs",
     "test:mcp": "node --no-warnings=ExperimentalWarning server/test-save-token.mjs",
     "test:installer": "node --no-warnings=ExperimentalWarning server/test-installer.mjs",
-    "test:hud": "node --no-warnings=ExperimentalWarning sidecars/context-hud/test-hud.mjs"
+    "test:hud": "node --no-warnings=ExperimentalWarning sidecars/context-hud/test-hud.mjs",
+    "test:statusline": "node --no-warnings=ExperimentalWarning server/test-statusline.mjs"
   },
   "keywords": [
     "mcp",

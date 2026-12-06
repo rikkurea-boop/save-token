@@ -1,6 +1,7 @@
 ---
 name: lean-review
-description: Quality review of a diff/PR/commit or full-repo audit: bugs, security/data loss, scale, missing tests, speed, and code bloat to delete/merge/split. Ranked findings with concrete cases. Use for "review this", "review PR", "audit codebase", "find bloat", /lean-review.
+description: Manual code review and audit via /lean-review.
+disable-model-invocation: true
 ---
 
 # Lean Review & Audit

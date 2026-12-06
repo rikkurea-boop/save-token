@@ -38,6 +38,7 @@ function parseArgs(argv) {
     uninstall: false,
     skipBrowser: process.env.SAVE_TOKEN_SKIP_BROWSER === "1",
     skipHooks: process.env.SAVE_TOKEN_SKIP_HOOKS === "1",
+    withHud: process.env.SAVE_TOKEN_HUD === "1",
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -47,6 +48,7 @@ function parseArgs(argv) {
     else if (a === "--uninstall") opts.uninstall = true;
     else if (a === "--skip-browser") opts.skipBrowser = true;
     else if (a === "--skip-hooks") opts.skipHooks = true;
+    else if (a === "--with-hud") opts.withHud = true;
     else if (a === "--target" && argv[i + 1]) {
       opts.targets = argv[++i]
         .split(",")
@@ -61,7 +63,7 @@ function printHelp() {
   console.log(`save-token-install — Universal installer (Node >= 22.5, zero dependencies)
 
 Usage:
-  node install.mjs [--target <list>] [--dry-run] [--skip-browser] [--skip-hooks] [--uninstall]
+  node install.mjs [--target <list>] [--dry-run] [--skip-browser] [--skip-hooks] [--with-hud] [--uninstall]
 
 Targets:
   auto         Detect installed harnesses (default)
@@ -78,6 +80,7 @@ Options:
   --dry-run       Preview actions without writing files or running npm install
   --skip-browser  Skip automatic global installation of agent-browser CLI
   --skip-hooks    Skip wiring PreToolUse/BeforeTool/SessionStart hooks
+  --with-hud      Install Antigravity Context HUD (or SAVE_TOKEN_HUD=1; default off)
   --uninstall     Remove save-token files, hooks, and config blocks cleanly`);
 }
 
@@ -382,8 +385,16 @@ function installForTargets(targets, home, opts) {
         if (fs.existsSync(agyHooksSrc) && !opts.dryRun) {
           fs.copyFileSync(agyHooksSrc, path.join(agyRoot, "hooks.json"));
         }
-        const agySidecarsSrc = path.join(REPO_ROOT, "sidecars");
-        if (fs.existsSync(agySidecarsSrc)) copyTree(agySidecarsSrc, path.join(agyRoot, "sidecars"), opts.dryRun);
+        const hudSrc = path.join(REPO_ROOT, "sidecars", "context-hud");
+        const hudDst = path.join(agyRoot, "sidecars", "context-hud");
+        if (opts.withHud) {
+          copyTree(hudSrc, hudDst, opts.dryRun);
+          actions.push("[antigravity] Context HUD enabled (opt-in)");
+        } else {
+          // Remove only our bundled HUD, including upgrades from the old default.
+          if (!opts.dryRun) fs.rmSync(hudDst, { recursive: true, force: true });
+          actions.push("[antigravity] Context HUD disabled (use --with-hud; reload host)");
+        }
         const agyServer = toPosix(path.join(agyRoot, "server", "save-token-mcp.mjs"));
         writeJson(
           path.join(agyRoot, "mcp_config.json"),

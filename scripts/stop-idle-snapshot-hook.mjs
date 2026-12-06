@@ -5,25 +5,21 @@
  * Không bao giờ đánh thức model, không phá prompt cache, luôn trả `{}` và fail-open.
  */
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readFileSync,
-  readSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createHandoffStore } from "../sidecars/context-hud/handoff-store.mjs";
+import { createHandoffStore } from "./handoff-store.mjs";
 import { inferBranch, inferTags } from "./context-meta.mjs";
 import { distillTranscriptFile } from "./distill-chat.mjs";
 import { resolveDbPath } from "./storage-paths.mjs";
+import { readTailRecords, inspectTranscriptTail } from "./context-tail.mjs";
 
-const TAIL_BYTES = 65536;
 const DEDUP_STEP_GAP = 8;
 const DEDUP_WINDOW_MS = 5 * 60 * 1000;
 
@@ -69,68 +65,6 @@ function resolveTranscriptPath(payload) {
     if (existsSync(sibling)) return sibling;
   }
   return raw;
-}
-
-function readTailRecords(filePath, maxBytes = TAIL_BYTES) {
-  const st = statSync(filePath);
-  const size = st.size;
-  if (!size) return [];
-
-  let text = "";
-  if (size <= maxBytes) {
-    text = readFileSync(filePath, "utf8");
-  } else {
-    const fd = openSync(filePath, "r");
-    try {
-      const start = size - maxBytes;
-      const buf = Buffer.allocUnsafe(maxBytes);
-      const bytesRead = readSync(fd, buf, 0, maxBytes, start);
-      text = buf.subarray(0, bytesRead).toString("utf8");
-      const nl = text.indexOf("\n");
-      text = nl >= 0 ? text.slice(nl + 1) : "";
-    } finally {
-      closeSync(fd);
-    }
-  }
-
-  const records = [];
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const obj = JSON.parse(trimmed);
-      if (obj && typeof obj === "object") records.push(obj);
-    } catch {
-      // Skip partial/malformed trailing lines safely.
-    }
-  }
-  return records;
-}
-
-function inspectTranscriptTail(records) {
-  let lastPlannerPos = -1;
-  let lastStepIdx = 0;
-  let ctxTokens = 0;
-
-  for (let i = records.length - 1; i >= 0; i -= 1) {
-    const r = records[i];
-    if (r.type !== "PLANNER_RESPONSE") continue;
-    const inTok = Number(r.input_tokens || 0);
-    const cacheTok = Number(r.cache_read_tokens || 0);
-    if (inTok + cacheTok <= 0) continue;
-    lastPlannerPos = i;
-    lastStepIdx = Number.isFinite(Number(r.step_index)) ? Number(r.step_index) : i;
-    ctxTokens = inTok + cacheTok;
-    break;
-  }
-
-  if (lastPlannerPos < 0) return null;
-
-  const hasTrailingCheckpoint = records
-    .slice(lastPlannerPos + 1)
-    .some((r) => r.type === "CHECKPOINT");
-
-  return { lastStepIdx, ctxTokens, hasTrailingCheckpoint };
 }
 
 function readStateMap(statePath) {

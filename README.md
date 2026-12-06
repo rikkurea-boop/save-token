@@ -13,7 +13,7 @@ Works across **Antigravity**, **Claude Code**, **Codex**, **DeepSeek Harness (`d
 | Platform | Config / Hooks / Skill Targets | Install Command |
 | :--- | :--- | :--- |
 | **Auto-detect (Recommended)** | Detects installed harnesses + installs `~/.save-token` & 3 shared skills (`save-token`, `save-token-terse`, `lean-review`) | `node install.mjs` |
-| **Antigravity** | `~/.gemini/config/plugins/save-token` (`plugin.json`, `mcp_config.json`, `hooks.json`, `sidecars/context-hud`, `skills/`, `rules/`) | `node install.mjs --target antigravity` |
+| **Antigravity** | `~/.gemini/config/plugins/save-token` (`plugin.json`, `mcp_config.json`, `hooks.json`, `skills/`, `rules/`) | `node install.mjs --target antigravity` |
 | **Claude Code** | `~/.claude.json` (`mcpServers.save-token`) + `~/.claude/settings.json` (`PreToolUse`, `SessionStart` hooks) + `~/.claude/skills/*` | `node install.mjs --target claude` |
 | **Codex** | `~/.codex/config.toml` (`[mcp_servers.save-token]`) + `~/.agents/skills/*` | `node install.mjs --target codex` |
 | **DeepSeek Harness (`dsh`)** | `~/.agents/skills/*` + `~/.dsh/save-token.cordis.yml` + `~/.dsh/save-token.AGENTS.md` | `node install.mjs --target dsh` |
@@ -75,3 +75,10 @@ node install.mjs          # Auto-detects & configures your installed agent harne
 - **Author:** [Rikku_desu~](https://github.com/rikkurea-boop)
 - **Repository:** [https://github.com/rikkurea-boop/save-token](https://github.com/rikkurea-boop/save-token)
 - **License:** [MIT](./LICENSE)
+
+### Statusline and optional HUD
+
+- HUD is off by default in the installer. Opt in with `node install.mjs --target antigravity --with-hud` or `SAVE_TOKEN_HUD=1`. Reinstall without opt-in to remove the bundled HUD, then reload the host. Handoff/Stop hooks remain independent.
+- Run `node --no-warnings=ExperimentalWarning scripts/statusline.mjs` (or add `--json` / `--lang vi`). No MCP or LLM call. Savings are lifetime gross bytes recorded per event (1 KB = 1000 bytes), not net billed tokens.
+- Set `SAVE_TOKEN_CONTEXT_LIMIT` to the actual context limit. Supply `--context-used N` / `SAVE_TOKEN_CONTEXT_USED` from the host, or use `ANTIGRAVITY_CONVERSATION_ID` for a bounded 64 KiB transcript-tail estimate. Warn at 80%; unknown data displays ?. Branch priority: `SAVE_TOKEN_BRANCH`, exact-conversation handoff, then current Git.
+- Node 22.5–22.11 lack supported SQLite readonly mode here: statusline reports unavailable instead of opening the store for writes. Node 22.12 requires `--experimental-sqlite`; Node 22.13+ recommended.

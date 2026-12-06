@@ -10,8 +10,8 @@ const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INSTALLER = path.resolve(__dirname, "../install.mjs");
 
-async function runInstaller(args, fakeHome, { clearPath = false, skipBrowser = true } = {}) {
-  const env = { ...process.env, SAVE_TOKEN_HOME: fakeHome, SAVE_TOKEN_SKIP_BROWSER: skipBrowser ? "1" : "0" };
+async function runInstaller(args, fakeHome, { clearPath = false, skipBrowser = true, withHud = false } = {}) {
+  const env = { ...process.env, SAVE_TOKEN_HOME: fakeHome, SAVE_TOKEN_SKIP_BROWSER: skipBrowser ? "1" : "0", SAVE_TOKEN_HUD: withHud ? "1" : "0" };
   if (clearPath) {
     for (const k of Object.keys(env)) {
       if (/^path$/i.test(k)) delete env[k];
@@ -93,6 +93,25 @@ async function main() {
     );
     assert.ok(agyMcp.mcpServers["save-token"].args[1].endsWith("/save-token-mcp.mjs"));
     assert.equal(await exists(path.join(fakeHome, ".gemini", "config", "plugins", "save-token", "hooks.json")), true);
+
+    const agyRoot = path.join(fakeHome, ".gemini", "config", "plugins", "save-token");
+    const hud = path.join(agyRoot, "sidecars", "context-hud");
+    assert.equal(await exists(hud), false);
+    assert.equal(await exists(path.join(agyRoot, "scripts", "statusline.mjs")), true);
+    const installedHook = await execFileAsync(process.execPath, [
+      "--no-warnings=ExperimentalWarning", path.join(agyRoot, "scripts", "stop-idle-snapshot-hook.mjs")
+    ], { env: { ...process.env, SAVE_TOKEN_HOME: fakeHome }, timeout: 5000 });
+    assert.equal(installedHook.stdout.trim(), "{}");
+    await runInstaller(["--target", "antigravity", "--with-hud"], fakeHome);
+    assert.equal(await exists(path.join(hud, "sidecar.json")), true);
+    await runInstaller(["--target", "antigravity", "--dry-run"], fakeHome);
+    assert.equal(await exists(path.join(hud, "sidecar.json")), true);
+    await runInstaller(["--target", "antigravity"], fakeHome);
+    assert.equal(await exists(hud), false);
+    await runInstaller(["--target", "antigravity"], fakeHome, { withHud: true });
+    assert.equal(await exists(path.join(hud, "sidecar.json")), true);
+    await runInstaller(["--target", "antigravity"], fakeHome);
+    assert.equal(await exists(hud), false);
 
     // Verify Claude Code preserves existing keys, installs 3 skills & hooks
     const claudeCfg = JSON.parse(await fs.readFile(path.join(fakeHome, ".claude.json"), "utf8"));

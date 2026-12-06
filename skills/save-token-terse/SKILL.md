@@ -1,6 +1,6 @@
 ---
 name: save-token-terse
-description: Opt-in ultra-concise Vietnamese response mode (ASD-STE100 + caveman inspired). Cuts output & thinking token burn on routine coding tasks without dropping code precision or negation words. Use only when invoked with /save-token-terse or explicitly requested; say "chế độ bình thường" / "normal mode" to disable.
+description: Manual concise Vietnamese mode via /save-token-terse.
 disable-model-invocation: true
 ---
 
