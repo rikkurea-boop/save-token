@@ -237,6 +237,7 @@ export function createAntigravityAdapter({ appDataDir, pluginDataDir, pricingSto
       statStamp(join(appDataDir, 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl')),
       statStamp(join(appDataDir, 'conversations', `${convId}.db`)),
       statStamp(join(appDataDir, 'conversations', `${convId}.db-wal`)),
+      statStamp(join(appDataDir, 'conversations', `${convId}.db-shm`)),
     ].join('|');
 
     const hit = sessionPayloadCache.get(convId);
@@ -309,6 +310,10 @@ export function createAntigravityAdapter({ appDataDir, pluginDataDir, pricingSto
 
   function getWatchTargets(convId) {
     const targets = [];
+    const brainDir = join(appDataDir, 'brain');
+    if (existsSync(brainDir)) {
+      targets.push({ dir: brainDir, match: (f) => !convId || f === convId });
+    }
     if (convId && CONV_ID_RE.test(convId)) {
       const logsDir = join(appDataDir, 'brain', convId, '.system_generated', 'logs');
       if (existsSync(logsDir)) {

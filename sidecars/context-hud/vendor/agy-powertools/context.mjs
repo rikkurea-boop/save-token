@@ -78,7 +78,10 @@ export function contextSnapshot(generation, fallbackTokens = 0, latestCheckpoint
 }
 
 export function shortModelName(name) {
-  const clean = String(name || '').replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  let raw = String(name || '').trim();
+  const orch = raw.match(/^orchestrator\s*\(([^)]+)\)$/i);
+  if (orch) raw = orch[1].trim();
+  const clean = raw.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
   if (!clean) return 'Unknown';
   const g4 = clean.match(/^gemini[\s-]+4[\s-]+([a-z0-9]+)/i);
   if (g4) return g4[1].charAt(0).toUpperCase() + g4[1].slice(1).toLowerCase();
@@ -98,10 +101,10 @@ export function modelContexts(generations = [], checkpointSteps = [], postCompac
     const rawMax = g.context?.maxTokens > 0 ? g.context.maxTokens : null;
     const maxTokens = rawMax != null && used <= rawMax ? rawMax : null;
     const inferredRole = g.role || (knownExecutionEnum && g.modelEnum ? (g.modelEnum === knownExecutionEnum ? 'execution' : 'planner') : '');
-    const role = hasOrchestrator ? (inferredRole || 'planner') : '';
     const shortName = shortModelName(g.modelName);
-    const key = `${role}:${shortName.toLowerCase()}`;
+    const key = shortName.toLowerCase();
     const prev = map.get(key);
+    const role = hasOrchestrator ? (inferredRole || prev?.role || 'planner') : (inferredRole || prev?.role || '');
     let compactions = prev?.compactions || 0;
     if (prev && prev.usedTokens > 0 && used < prev.usedTokens * 0.72 && prev.usedTokens - used > 30000) compactions++;
     const resolvedMax = maxTokens ?? prev?.maxTokens ?? null;

@@ -283,6 +283,7 @@ export function createHudServer(options = {}) {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
+    res.flushHeaders?.();
     const cleanBranch = normalizeBranch(branch);
     res.write(formatSse('connected', { provider: adapter.provider, conversationId: convId || null, branch: cleanBranch, ts: Date.now() }));
 

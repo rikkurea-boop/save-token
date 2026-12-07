@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { createHudServer } from './main.mjs';
+import { modelContexts, shortModelName } from './vendor/agy-powertools/context.mjs';
 
 function hasChinese(str) {
   return /[\u4e00-\u9fff]/.test(String(str || ''));
@@ -380,6 +381,21 @@ async function main() {
     assert.equal(sidecarMeta.json?.response?.conversationMetadata?.metadata?.projectId, 'proj-test');
 
     console.log('PASS HUD 6: /_sidecar/new-conversation, /_sidecar/get-conversation-metadata & UI conversation switch');
+
+    // 7. Orchestrator stream deduplication (must stay 2 streams: Hydrogen + Neon, never 4)
+    assert.equal(shortModelName('Orchestrator (Neon)'), 'Neon');
+    assert.equal(shortModelName('Gemini 4 Hydrogen (Medium)'), 'Hydrogen');
+    const orchResult = modelContexts([
+      { modelName: 'Gemini 4 Hydrogen (Medium)', role: 'planner', modelEnum: 101, executionModelEnum: 202, providerInputTokens: 42000, context: { maxTokens: 1000000 } },
+      { modelName: 'Gemini 4 Neon', role: 'execution', modelEnum: 202, executionModelEnum: 202, providerInputTokens: 31000, context: { maxTokens: 1000000 } },
+      { modelName: 'Gemini 4 Hydrogen (High)', role: '', modelEnum: 101, providerInputTokens: 55000, context: { maxTokens: 1000000 } },
+      { modelName: 'Orchestrator (Neon)', role: 'execution', modelEnum: 202, executionModelEnum: 202, providerInputTokens: 38000, context: { maxTokens: 1000000 } },
+    ]);
+    assert.equal(orchResult.hasOrchestrator, true);
+    assert.equal(orchResult.models.length, 2, `Expected 2 deduplicated Orchestrator streams, got ${orchResult.models.length}`);
+    assert.deepEqual(orchResult.models.map((m) => m.shortName).sort(), ['Hydrogen', 'Neon']);
+    assert.equal(html.includes('visibilitychange'), true, 'Expected visibilitychange refresh listener in HUD HTML');
+    console.log('PASS HUD 7: Orchestrator deduplicates to 2 streams (Hydrogen + Neon) & macOS visibility/SSE hooks');
     console.log('ALL HUD TESTS PASSED');
   } finally {
     if (sseClient) sseClient.close();
