@@ -376,9 +376,30 @@
 
   <script>
     const CIRC = 2 * Math.PI * 42;
-    const params = new URLSearchParams(location.search);
-    const uiToken = params.get('token') || '';
-    const apiFetch = (url, opts) => (window.sidecar?.fetch ? window.sidecar.fetch(url, opts) : fetch(url, opts));
+    const injectedCfg =
+      (typeof window.__ANTIGRAVITY_SIDECAR_CONFIG__ === 'object' && window.__ANTIGRAVITY_SIDECAR_CONFIG__) || null;
+    const rawSearch =
+      (typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__) ||
+      location.search ||
+      '';
+    const params = new URLSearchParams(
+      rawSearch.startsWith('?') ? rawSearch : (rawSearch ? '?' + rawSearch : '')
+    );
+    const uiToken =
+      (injectedCfg && typeof injectedCfg.token === 'string' ? injectedCfg.token : '') ||
+      params.get('token') ||
+      '';
+    const apiFetch = (url, opts = {}) => {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+      const headers = new Headers(opts.headers || {});
+      if (uiToken && !headers.has('X-Sidecar-Token')) headers.set('X-Sidecar-Token', uiToken);
+      const reqOpts = ctrl ? { ...opts, headers, signal: opts.signal || ctrl.signal } : { ...opts, headers };
+      const caller = window.sidecar?.fetch ? window.sidecar.fetch(url, reqOpts) : fetch(url, reqOpts);
+      return Promise.resolve(caller).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    };
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
     const fmtTok = (n) => {
@@ -459,51 +480,93 @@
       }
     }
 
-    let selectedConvId = window.sidecar?.conversationId || params.get('conversationId') || '';
+    let selectedConvId =
+      window.sidecar?.conversationId ||
+      (injectedCfg && typeof injectedCfg.conversationId === 'string' ? injectedCfg.conversationId : '') ||
+      params.get('conversationId') ||
+      '';
     let manualSessionPick = Boolean(selectedConvId);
     let latestKnownConvId = '';
+    let refreshInFlight = null;
     let sseSource = null;
     let sseConvId = null;
     let sseBranch = 'main';
     let sseRefreshTimer = null;
     let sseReconnectTimer = null;
 
+    function isHudVisible() {
+      if (document.visibilityState === 'hidden') return false;
+      // Pre-warmed or background Antigravity panes sit in 0x0 iframes.
+      if (window.innerWidth === 0 || window.innerHeight === 0) return false;
+      return true;
+    }
+
+    function showHudFallback(title, detail) {
+      document.getElementById('modelName').textContent = title;
+      document.getElementById('ctxSummary').textContent = detail || '—';
+      document.getElementById('categoriesBox').innerHTML =
+        `<div class="muted">${esc(detail || 'Không có dữ liệu phiên.')}</div>`;
+    }
+
     async function loadBranches() {
-      const res = await apiFetch('/api/branches');
-      if (!res.ok) return;
-      const data = await res.json();
-      const dl = document.getElementById('branchList');
-      dl.innerHTML = (data.branches || []).map(b => `<option value="${esc(b.branch)}"></option>`).join('');
+      try {
+        const res = await apiFetch('/api/branches');
+        if (!res.ok) return;
+        const data = await res.json();
+        const dl = document.getElementById('branchList');
+        dl.innerHTML = (data.branches || []).map(b => `<option value="${esc(b.branch)}"></option>`).join('');
+      } catch {}
     }
 
     async function loadSessions() {
-      const res = await apiFetch('/api/sessions');
-      if (!res.ok) return;
-      const data = await res.json();
-      const sel = document.getElementById('sessionSelect');
-      const sessions = data.sessions || [];
-      const newestId = sessions[0]?.conversationId || '';
-      if (!selectedConvId && newestId) {
-        selectedConvId = newestId;
-      } else if (!manualSessionPick && newestId && latestKnownConvId && newestId !== latestKnownConvId) {
-        // Follow newly created conversations automatically unless the user pinned an older one.
-        selectedConvId = newestId;
-      }
-      if (newestId) latestKnownConvId = newestId;
-      sel.innerHTML = sessions.map(s =>
-        `<option value="${esc(s.conversationId)}"${s.conversationId === selectedConvId ? ' selected' : ''}>${esc(s.title)} (${esc(s.conversationId.slice(0, 8))})</option>`
-      ).join('');
+      try {
+        const res = await apiFetch('/api/sessions');
+        if (!res.ok) return;
+        const data = await res.json();
+        const sel = document.getElementById('sessionSelect');
+        const sessions = data.sessions || [];
+        const newestId = sessions[0]?.conversationId || '';
+        if (!selectedConvId && newestId) {
+          selectedConvId = newestId;
+        } else if (!manualSessionPick && newestId && latestKnownConvId && newestId !== latestKnownConvId) {
+          // Follow newly created conversations automatically unless the user pinned an older one.
+          selectedConvId = newestId;
+        }
+        if (newestId) latestKnownConvId = newestId;
+        const opts = sessions.map(s =>
+          `<option value="${esc(s.conversationId)}"${s.conversationId === selectedConvId ? ' selected' : ''}>${esc(s.title)} (${esc(s.conversationId.slice(0, 8))})</option>`
+        );
+        if (selectedConvId && !sessions.some(s => s.conversationId === selectedConvId)) {
+          opts.unshift(`<option value="${esc(selectedConvId)}" selected>Phiên hiện tại (${esc(selectedConvId.slice(0, 8))})</option>`);
+        }
+        sel.innerHTML = opts.join('');
+      } catch {}
     }
 
-    async function loadSession() {
-      const q = selectedConvId ? `?id=${encodeURIComponent(selectedConvId)}` : '';
-      const res = await apiFetch('/api/session' + q);
-      if (!res.ok) return;
-      const d = await res.json();
-      selectedConvId = d.conversationId || selectedConvId;
-      connectSse(selectedConvId);
+    async function loadSession(allowFallbackLatest = true) {
+      try {
+        const q = selectedConvId ? `?id=${encodeURIComponent(selectedConvId)}` : '';
+        const res = await apiFetch('/api/session' + q);
+        if (!res.ok) {
+          if (res.status === 404) {
+            if (selectedConvId && allowFallbackLatest) {
+              selectedConvId = '';
+              manualSessionPick = false;
+              return loadSession(false);
+            }
+            setSseUi(true, 'Sẵn sàng');
+            showHudFallback('Chưa có phiên hoạt động', 'Hãy bắt đầu hoặc chọn một cuộc trò chuyện để xem Context Window.');
+            return;
+          }
+          setSseUi(false, 'HTTP ' + res.status);
+          showHudFallback('Chưa nạp được phiên', `Lỗi máy chủ (${res.status}). Bấm "Làm mới" để thử lại.`);
+          return;
+        }
+        const d = await res.json();
+        selectedConvId = d.conversationId || selectedConvId;
+        if (isHudVisible()) connectSse(selectedConvId);
 
-      const cw = d.contextWindow || {};
+        const cw = d.contextWindow || {};
       const tel = d.telemetry || {};
       const advice = d.handoffAdvice || { level: 'ok', message: 'Ngữ cảnh ổn định' };
       const pct = Math.max(0, Math.min(100, Number(cw.usedPercent || 0)));
@@ -605,11 +668,26 @@
       } else {
         toolsCard.classList.add('hidden');
       }
+      } catch (err) {
+        setSseUi(false, 'Retry');
+        showHudFallback('Đang kết nối lại HUD…', err?.name === 'AbortError' ? 'Quá thời gian phản hồi — bấm Làm mới' : (err?.message || 'Lỗi tải dữ liệu'));
+      }
     }
 
     async function refreshAll() {
-      await Promise.all([loadSessions(), loadBranches()]);
-      await loadSession();
+      if (refreshInFlight) return refreshInFlight;
+      refreshInFlight = (async () => {
+        try {
+          await Promise.all([loadSessions(), loadBranches()]);
+          await loadSession();
+        } catch (err) {
+          setSseUi(false, 'Retry');
+          showHudFallback('Đang kết nối lại HUD…', err?.message || 'Lỗi đồng bộ HUD');
+        } finally {
+          refreshInFlight = null;
+        }
+      })();
+      return refreshInFlight;
     }
 
     function setSseUi(connected, label) {
@@ -621,45 +699,65 @@
       return (document.getElementById('branchInput').value || 'main').trim() || 'main';
     }
 
-    function connectSse(convId) {
-      const nextId = convId || '';
-      const nextBranch = currentBranchVal();
-      const closedState = typeof EventSource === 'function' ? EventSource.CLOSED : 2;
-      if (sseSource && sseSource.readyState !== closedState && sseConvId === nextId && sseBranch === nextBranch) return;
+    function closeSse() {
       if (sseReconnectTimer) {
         clearTimeout(sseReconnectTimer);
         sseReconnectTimer = null;
+      }
+      if (sseRefreshTimer) {
+        clearTimeout(sseRefreshTimer);
+        sseRefreshTimer = null;
       }
       if (sseSource) {
         try { sseSource.close(); } catch {}
         sseSource = null;
       }
-      sseConvId = nextId;
-      sseBranch = nextBranch;
-      if (typeof EventSource !== 'function') {
-        setSseUi(false, '10s');
+      sseConvId = null;
+    }
+
+    function connectSse(convId) {
+      if (!isHudVisible()) {
+        closeSse();
         return;
       }
+      const nextId = convId || '';
+      const nextBranch = currentBranchVal();
+      // Native EventSource cannot connect cleanly inside blob: SafeContentFrame documents or send custom auth headers.
+      if (location.protocol === 'blob:' || typeof EventSource !== 'function') {
+        closeSse();
+        setSseUi(true, 'Auto 5s');
+        return;
+      }
+      const closedState = EventSource.CLOSED;
+      if (sseSource && sseSource.readyState !== closedState && sseConvId === nextId && sseBranch === nextBranch) return;
+      closeSse();
+      sseConvId = nextId;
+      sseBranch = nextBranch;
       const qs = new URLSearchParams();
       if (nextId) qs.set('id', nextId);
       if (nextBranch) qs.set('branch', nextBranch);
       const tagsVal = (document.getElementById('tagsInput').value || '').trim();
       if (tagsVal) qs.set('tags', tagsVal);
       if (uiToken) qs.set('token', uiToken);
-      sseSource = new EventSource('/api/events?' + qs.toString());
+      try {
+        sseSource = new EventSource('/api/events?' + qs.toString());
+      } catch {
+        setSseUi(false, '8s');
+        return;
+      }
       sseSource.addEventListener('connected', () => setSseUi(true, 'Live'));
       sseSource.addEventListener('update', () => {
         if (sseRefreshTimer) clearTimeout(sseRefreshTimer);
         sseRefreshTimer = setTimeout(() => {
-          if (document.visibilityState === 'visible') refreshAll();
+          if (isHudVisible()) refreshAll();
         }, 250);
       });
       sseSource.onerror = () => {
-        setSseUi(false, '10s');
-        if (sseSource && sseSource.readyState === closedState && !sseReconnectTimer) {
+        setSseUi(false, '8s');
+        if (sseSource && sseSource.readyState === closedState && !sseReconnectTimer && isHudVisible()) {
           sseReconnectTimer = setTimeout(() => {
             sseReconnectTimer = null;
-            connectSse(selectedConvId);
+            if (isHudVisible()) connectSse(selectedConvId);
           }, 5000);
         }
       };
@@ -750,18 +848,25 @@
       }
     });
 
-    refreshAll().then(() => connectSse(selectedConvId));
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        refreshAll().then(() => connectSse(selectedConvId));
+    function wakeHud() {
+      if (!isHudVisible()) {
+        closeSse();
+        return;
       }
+      refreshAll().then(() => connectSse(selectedConvId)).catch(() => {});
+    }
+
+    wakeHud();
+    document.addEventListener('visibilitychange', wakeHud);
+    window.addEventListener('focus', wakeHud);
+    window.addEventListener('resize', () => {
+      if (isHudVisible() && !sseSource) wakeHud();
     });
-    window.addEventListener('focus', () => {
-      refreshAll().then(() => connectSse(selectedConvId));
-    });
+    window.addEventListener('pagehide', closeSse);
+    window.addEventListener('beforeunload', closeSse);
     setInterval(() => {
-      if (document.visibilityState === 'visible') refreshAll();
-    }, 10000);
+      if (isHudVisible()) refreshAll();
+    }, 8000);
   </script>
 </body>
 </html>

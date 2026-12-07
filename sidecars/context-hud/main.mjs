@@ -20,6 +20,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_INDEX = join(__dirname, 'public', 'index.html');
 const DEFAULT_DISTILL_SCRIPT = resolve(__dirname, '..', '..', 'scripts', 'distill-chat.mjs');
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_SSE_CLIENTS = 3;
 const SSE_DEBOUNCE_MS = 250;
 const SSE_HEARTBEAT_MS = 25000;
 const LIVE_PROGRESS_MIN_INTERVAL_MS = 30000;
@@ -240,8 +241,9 @@ export function createHudServer(options = {}) {
 
   function isLoopbackOrigin(origin) {
     if (!origin) return true;
+    const raw = origin.startsWith('blob:') ? origin.slice(5) : origin;
     try {
-      const parsed = new URL(origin);
+      const parsed = new URL(raw);
       if (parsed.protocol === 'vscode-webview:' || parsed.protocol === 'antigravity:') return true;
       return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '::1';
     } catch {
@@ -250,8 +252,10 @@ export function createHudServer(options = {}) {
   }
 
   function isAuthorized(req, url) {
-    if (!isLoopbackOrigin(req.headers.origin)) return false;
-    if (!uiToken) return true;
+    const origin = String(req.headers.origin || '');
+    const opaqueSafeFrame = origin === 'null' || origin === 'blob:null';
+    if (!opaqueSafeFrame && !isLoopbackOrigin(origin)) return false;
+    if (!uiToken) return !opaqueSafeFrame;
     const headerTok = String(req.headers['x-antigravity-sidecar-token'] || req.headers['x-sidecar-token'] || '').trim();
     const auth = String(req.headers.authorization || '');
     const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
@@ -353,6 +357,12 @@ export function createHudServer(options = {}) {
       }
     }
 
+    // Prevent background/0x0 tabs from exhausting Chromium's 6-connection HTTP/1.1 pool per origin.
+    while (sseClients.size >= MAX_SSE_CLIENTS) {
+      const oldest = sseClients.values().next().value;
+      if (!oldest) break;
+      oldest.cleanup();
+    }
     sseClients.add(client);
     req.on('close', cleanup);
     res.on('close', cleanup);

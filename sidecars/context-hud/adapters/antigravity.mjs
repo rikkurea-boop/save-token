@@ -289,8 +289,8 @@ export function createAntigravityAdapter({ appDataDir, pluginDataDir, pricingSto
 
     const payload = {
       provider: 'antigravity',
-      conversationId: data.conversationId,
-      modelName: viLabel(data.modelName, 'Không rõ model'),
+      conversationId: data.conversationId || convId,
+      modelName: viLabel(data.modelName, data.conversationId ? 'Không rõ model' : 'Chờ lượt gọi đầu tiên…'),
       contextWindow: cw,
       telemetry: data.telemetry || {},
       estimatedCostUsd: pricedCount > 0 ? Number(estimatedCostUsd.toFixed(4)) : null,

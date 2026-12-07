@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { contextSnapshot, modelContexts, shortModelName } from './context.mjs';
@@ -9,8 +9,35 @@ import { modelIdentity, resolveRequestSpeed, robustPeakTps } from './dashboard.m
 export const getAppDataDir = () => process.env.ANTIGRAVITY_APP_DATA_DIR || join(homedir(), '.gemini', 'antigravity');
 const validId = id => typeof id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id);
 const transcriptPath = (id, dir = getAppDataDir()) => join(dir, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl');
+const transcriptFullPath = (id, dir = getAppDataDir()) => join(dir, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl');
+const resolveTranscriptPath = (id, dir = getAppDataDir()) => {
+  const compact = transcriptPath(id, dir);
+  if (existsSync(compact)) return compact;
+  const full = transcriptFullPath(id, dir);
+  return existsSync(full) ? full : compact;
+};
 const readLines = path => {
-  try { return readFileSync(path, 'utf8').split('\n').filter(Boolean).flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } }); }
+  try {
+    const stat = statSync(path);
+    let raw;
+    if (stat.size > 24 * 1024 * 1024) {
+      // Bound ancient oversized transcripts so HUD never freezes or OOMs on load.
+      const sliceBytes = 12 * 1024 * 1024;
+      const fd = openSync(path, 'r');
+      try {
+        const buf = Buffer.allocUnsafe(sliceBytes);
+        const bytesRead = readSync(fd, buf, 0, sliceBytes, stat.size - sliceBytes);
+        raw = buf.subarray(0, bytesRead).toString('utf8');
+        const nl = raw.indexOf('\n');
+        if (nl >= 0) raw = raw.slice(nl + 1);
+      } finally {
+        closeSync(fd);
+      }
+    } else {
+      raw = readFileSync(path, 'utf8');
+    }
+    return raw.split('\n').filter(Boolean).flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
+  }
   catch { return []; }
 };
 const cleanPrompt = content => {
@@ -22,21 +49,28 @@ const number = value => Number.isFinite(Number(value)) && Number(value) > 0 ? Nu
 const elapsed = (start, end) => Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
 const titleCache = new Map();
 
-export function listRecentConversations({ appDataDir } = {}) {
+export function listRecentConversations({ appDataDir, limit = 30 } = {}) {
   const dir = appDataDir || getAppDataDir();
   const brain = join(dir, 'brain');
   if (!existsSync(brain)) return [];
   return readdirSync(brain, { withFileTypes: true }).filter(d => d.isDirectory() && validId(d.name)).flatMap(d => {
-    try { return [{ conversationId: d.name, updatedAtMs: statSync(transcriptPath(d.name, dir)).mtimeMs }]; }
-    catch { return []; }
-  }).sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, 12).map(s => {
+    const candidates = [
+      transcriptPath(d.name, dir),
+      transcriptFullPath(d.name, dir),
+      join(dir, 'conversations', `${d.name}.db`),
+    ];
+    for (const p of candidates) {
+      try { return [{ conversationId: d.name, updatedAtMs: statSync(p).mtimeMs }]; } catch {}
+    }
+    return [];
+  }).sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, limit).map(s => {
     const cacheKey = `${dir}\0${s.conversationId}`;
     let cached = titleCache.get(cacheKey);
     if (cached?.mtime !== s.updatedAtMs) {
-      const first = readLines(transcriptPath(s.conversationId, dir)).find(step => step.type === 'USER_INPUT');
+      const first = readLines(resolveTranscriptPath(s.conversationId, dir)).find(step => step.type === 'USER_INPUT');
       cached = { mtime: s.updatedAtMs, title: cleanPrompt(first?.content).split('\n')[0].slice(0, 60) };
       titleCache.set(cacheKey, cached);
-      if (titleCache.size > 24) titleCache.delete(titleCache.keys().next().value);
+      if (titleCache.size > 48) titleCache.delete(titleCache.keys().next().value);
     }
     return { ...s, title: cached.title, updatedAtIso: iso(s.updatedAtMs) };
   });
@@ -44,9 +78,20 @@ export function listRecentConversations({ appDataDir } = {}) {
 
 export function resolveConversationId(requestedId, { appDataDir } = {}) {
   const dir = appDataDir || getAppDataDir();
-  if (requestedId) return validId(requestedId) && existsSync(transcriptPath(requestedId, dir)) ? requestedId : '';
+  if (requestedId) {
+    if (!validId(requestedId)) return '';
+    if (
+      existsSync(transcriptPath(requestedId, dir)) ||
+      existsSync(transcriptFullPath(requestedId, dir)) ||
+      existsSync(join(dir, 'conversations', `${requestedId}.db`)) ||
+      existsSync(join(dir, 'brain', requestedId))
+    ) {
+      return requestedId;
+    }
+    return '';
+  }
   const envId = process.env.ANTIGRAVITY_CONVERSATION_ID;
-  if (validId(envId) && existsSync(transcriptPath(envId, dir))) return envId;
+  if (validId(envId) && existsSync(resolveTranscriptPath(envId, dir))) return envId;
   return listRecentConversations({ appDataDir: dir })[0]?.conversationId || '';
 }
 
@@ -88,7 +133,7 @@ export function parseSessionData(requestedId, { includeSessions = true, strict =
   const dir = appDataDir || getAppDataDir();
   const conversationId = strict && !requestedId ? '' : resolveConversationId(requestedId, { appDataDir: dir });
   const sessions = includeSessions ? listRecentConversations({ appDataDir: dir }) : [];
-  const steps = conversationId ? readLines(transcriptPath(conversationId, dir)) : [];
+  const steps = conversationId ? readLines(resolveTranscriptPath(conversationId, dir)) : [];
   const database = conversationId ? readDatabase(dir, conversationId) : null;
   const turns = [];
   let turn, modelName = '';

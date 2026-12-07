@@ -395,7 +395,33 @@ async function main() {
     assert.equal(orchResult.models.length, 2, `Expected 2 deduplicated Orchestrator streams, got ${orchResult.models.length}`);
     assert.deepEqual(orchResult.models.map((m) => m.shortName).sort(), ['Hydrogen', 'Neon']);
     assert.equal(html.includes('visibilitychange'), true, 'Expected visibilitychange refresh listener in HUD HTML');
+    assert.equal(html.includes('__ANTIGRAVITY_SIDECAR_CONFIG__'), true, 'Expected SafeContentFrame bootstrap support');
+    assert.equal(html.includes('AbortController'), true, 'Expected bounded fetch timeout in HUD HTML');
     console.log('PASS HUD 7: Orchestrator deduplicates to 2 streams (Hydrogen + Neon) & macOS visibility/SSE hooks');
+
+    // 8. SafeContentFrame Origin:null auth, SSE connection cap, & fresh/transcript_full fallback
+    const nullOriginNoTok = await fetch(`${baseUrl}/api/sessions`, { headers: { Origin: 'null' } });
+    assert.equal(nullOriginNoTok.status, 401);
+    const nullOriginWithTok = await fetch(`${baseUrl}/api/sessions`, {
+      headers: { Origin: 'null', 'X-Sidecar-Token': UI_TOKEN },
+    });
+    assert.equal(nullOriginWithTok.status, 200);
+
+    const freshId = 'f47ac10b-58cc-4372-a567-0e02b2c3d499';
+    const freshRes = await reqJson(baseUrl, `/api/session?id=${freshId}`, { token: UI_TOKEN });
+    assert.equal(freshRes.status, 200);
+    assert.equal(freshRes.json.conversationId, freshId);
+    assert.equal(freshRes.json.contextWindow.usedTokens, 0);
+
+    const s1 = await openSseClient(`${baseUrl}/api/events?id=${convId}&token=${encodeURIComponent(UI_TOKEN)}`);
+    const s2 = await openSseClient(`${baseUrl}/api/events?id=${convId}&token=${encodeURIComponent(UI_TOKEN)}`);
+    const s3 = await openSseClient(`${baseUrl}/api/events?id=${convId}&token=${encodeURIComponent(UI_TOKEN)}`);
+    const s4 = await openSseClient(`${baseUrl}/api/events?id=${convId}&token=${encodeURIComponent(UI_TOKEN)}`);
+    await Promise.all([s1.waitFor('connected'), s2.waitFor('connected'), s3.waitFor('connected'), s4.waitFor('connected')]);
+    const healthDuringSse = await reqJson(baseUrl, '/api/health');
+    assert.equal(healthDuringSse.status, 200);
+    s1.close(); s2.close(); s3.close(); s4.close();
+    console.log('PASS HUD 8: SafeContentFrame Origin:null auth, SSE cap (max 3), & fresh conversation fallback');
     console.log('ALL HUD TESTS PASSED');
   } finally {
     if (sseClient) sseClient.close();
