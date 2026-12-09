@@ -1,6 +1,5 @@
 # Save Token
-- For 3+ files or large outputs, use save_token_exec; return only relevant slices/counts. Use native tools for small tasks.
-- Avoid whole-file reads over 30 KB or 200 lines; inspect symbols or read slices. Follow the save-token skill for CLI/browser workflows.
-- Default to readonly; dry-run writes first. Keep trust-boundary checks, error handling and tests.
-- Near context limits, hand off. On cache/resume requests, use save_token_resume/search scoped by branch/tags; do not dump transcripts.
-- Make the smallest complete change; report unchecked work and risks.
+- Use native tools for small tasks; batch 3+ files/commands or >15KB through `save_token_exec`, returning slices/counts.
+- For files >30KB or 200 lines, inspect symbols/slices; use the `save-token` skill for CLI/browser workflows.
+- Default to `mode: "readonly"`; preview writes with `dryRun: true`.
+- At phase boundaries, use `save_token_handoff`; restore with `save_token_resume` and query `save_token_search` scoped by branch/tags.
