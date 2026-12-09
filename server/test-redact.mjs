@@ -89,7 +89,8 @@ try {
   handoffs = createHandoffStore({ dbPath: join(temp, "handoffs.db") });
   const saved = handoffs.saveHandoff({ title: api, summaryMd: `# ${api}\nPASSWORD=abcdefghijk`, branch: "test" });
   assert.equal(saved.title, "[REDACTED:API_KEY]");
-  assert.equal(saved.summaryMd, `# [REDACTED:API_KEY]\nPASSWORD=[REDACTED:SECRET]`);
+  assert.ok(saved.summaryMd.startsWith("# [REDACTED:API_KEY]\n> Historical snapshot ("));
+  assert.ok(saved.summaryMd.includes("\nPASSWORD=[REDACTED:SECRET]"));
   for (const file of [saved.filePath, saved.progressPath]) {
     const content = readFileSync(file, "utf8");
     assert.ok(content.includes("[REDACTED:"));

@@ -190,6 +190,8 @@
       font-size: 11px;
     }
     .handoff-box.bad { border-color: var(--hud-bad); color: var(--hud-bad); }
+    .handoff-status { margin: 4px 0 6px; font-size: 10.5px; font-weight: 600; color: var(--hud-ok); }
+    .handoff-status.warn { color: var(--hud-warn); }
     .code-box {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 10.5px;
@@ -291,8 +293,8 @@
           <span id="cacheWarmthBadge" class="badge hidden"></span>
         </div>
         <div class="hero-actions">
-          <button class="btn btn-primary btn-sm" id="handoffBtn">Handoff 0-LLM</button>
-          <button class="btn btn-sm hidden" id="copyCompactBtn" title="Chép lệnh /compact để nén trước khi đổi model">Copy /compact</button>
+          <button class="btn btn-primary btn-sm" id="handoffBtn" title="1-click: Chưng cất 0-LLM (ẩn secret + Git snapshot) và tự động mở phiên chat mới">Nén &amp; Mở chat mới</button>
+          <button class="btn btn-sm" id="copyCompactBtn" title="Chép lệnh /compact để dán (Ctrl+V + Enter) nén ngay phiên hiện tại">Copy /compact</button>
         </div>
         <div class="scope-row">
           <input type="text" id="branchInput" list="branchList" value="main" placeholder="Nhánh (vd: auth)" title="Nhánh ngữ cảnh dùng chung" />
@@ -467,16 +469,29 @@
     });
     syncHostTheme();
 
-    async function copyText(txt, btnEl, okText = 'Đã copy') {
+    async function copyText(txt, btnEl, okText = 'Đã copy', silentFallback = false) {
       try {
         await navigator.clipboard.writeText(txt);
         if (btnEl) {
-          const prev = btnEl.textContent;
+          const restoreLabel = btnEl.dataset.defaultLabel || (btnEl.dataset.copied === '1' ? '' : btnEl.textContent) || okText;
+          if (!btnEl.dataset.defaultLabel && btnEl.dataset.copied !== '1') {
+            btnEl.dataset.defaultLabel = restoreLabel;
+          }
+          if (btnEl._copyResetTimer) clearTimeout(btnEl._copyResetTimer);
+          btnEl.dataset.copied = '1';
           btnEl.textContent = okText;
-          setTimeout(() => { btnEl.textContent = prev; }, 1400);
+          btnEl._copyResetTimer = setTimeout(() => {
+            delete btnEl.dataset.copied;
+            btnEl.textContent = btnEl.dataset.defaultLabel || restoreLabel;
+            btnEl._copyResetTimer = null;
+          }, 1400);
         }
+        return true;
       } catch {
-        prompt('Sao chép chuỗi sau:', txt);
+        if (!silentFallback) {
+          prompt('Sao chép chuỗi sau:', txt);
+        }
+        return false;
       }
     }
 
@@ -596,13 +611,16 @@
 
       const sa = d.switchAdvice || {};
       const compactBtn = document.getElementById('copyCompactBtn');
-      if (sa.shouldCompactBeforeSwitch) {
-        compactBtn.classList.remove('hidden');
-        compactBtn.textContent = `Copy /compact (-${sa.savedPercent || 0}%)`;
-        compactBtn.title = sa.reason || 'Chép lệnh /compact để nén trước khi đổi model';
-      } else {
-        compactBtn.classList.add('hidden');
+      const compactLabel = sa.shouldCompactBeforeSwitch
+        ? `Copy /compact (-${sa.savedPercent || 0}%)`
+        : 'Copy /compact';
+      compactBtn.dataset.defaultLabel = compactLabel;
+      if (compactBtn.dataset.copied !== '1') {
+        compactBtn.textContent = compactLabel;
       }
+      compactBtn.title = sa.shouldCompactBeforeSwitch
+        ? (sa.reason || 'Chép lệnh /compact để nén trước khi đổi model')
+        : 'Chép lệnh /compact để dán (Ctrl+V + Enter) nén ngay phiên hiện tại';
 
       document.getElementById('statHit').textContent = tel.cacheHitPercent != null ? tel.cacheHitPercent + '%' : '—';
       document.getElementById('statHitSub').textContent = `${fmtTok(tel.cacheReadTokens)} / ${fmtTok(tel.inputTokens)}`;
@@ -776,13 +794,66 @@
       copyText('/compact', ev.target, 'Đã copy /compact');
     });
 
+    let handoffResetTimer = null;
+
+    async function openHandoffConversation({ data, nextPrompt, statusEl, openBtn }) {
+      if (window.sidecar?.agent?.startConversation) {
+        try {
+          const created = await window.sidecar.agent.startConversation(
+            nextPrompt,
+            `Nối tiếp: ${data.title || data.branch}`
+          );
+          const newConvId =
+            created?.conversationId ||
+            created?.conversation?.id ||
+            created?.response?.conversationId ||
+            created?.response?.conversation?.id ||
+            '';
+          if (newConvId && window.sidecar?.ui?.toggleConversation) {
+            window.sidecar.ui.toggleConversation(newConvId);
+          }
+          if (statusEl) {
+            statusEl.className = 'handoff-status';
+            statusEl.textContent = newConvId
+              ? `✓ Đã mở phiên chat mới (${newConvId.slice(0, 8)}).`
+              : '✓ Đã tạo và mở phiên chat mới.';
+          }
+          if (openBtn) {
+            openBtn.dataset.convId = newConvId;
+            openBtn.textContent = newConvId ? 'Chuyển tới chat mới' : 'Mở chat mới';
+          }
+          return { opened: true, newConvId };
+        } catch (err) {
+          await copyText(nextPrompt, null, '', true);
+          if (statusEl) {
+            statusEl.className = 'handoff-status warn';
+            statusEl.textContent = 'Đã lưu Handoff nhưng chưa mở được chat mới (' + (err?.message || 'error') + ') — đã copy prompt nối tiếp.';
+          }
+          if (openBtn) openBtn.textContent = 'Thử mở chat mới';
+          return { opened: false, newConvId: '' };
+        }
+      }
+      await copyText(nextPrompt, null, '', true);
+      if (statusEl) {
+        statusEl.className = 'handoff-status warn';
+        statusEl.textContent = 'Đã lưu Handoff & copy prompt nối tiếp (tự mở chat mới chỉ khả dụng trong Antigravity).';
+      }
+      return { opened: false, newConvId: '' };
+    }
+
     document.getElementById('handoffBtn').addEventListener('click', async () => {
       const btn = document.getElementById('handoffBtn');
+      if (btn.disabled) return;
+      if (handoffResetTimer) {
+        clearTimeout(handoffResetTimer);
+        handoffResetTimer = null;
+      }
       const box = document.getElementById('handoffResultBox');
       const branch = currentBranchVal();
       const tags = (document.getElementById('tagsInput').value || '').split(',').map(s => s.trim()).filter(Boolean);
       btn.disabled = true;
-      btn.textContent = 'Đang tạo…';
+      btn.textContent = 'Đang nén 0-LLM…';
+      let openRes = { opened: false, newConvId: '' };
       try {
         const res = await apiFetch('/api/handoff', {
           method: 'POST',
@@ -797,54 +868,55 @@
         box.classList.remove('hidden', 'bad');
         box.innerHTML = `
           <div><strong>Nhánh <code>${esc(data.branch)}</code>:</strong> <code>${esc(data.handoffId)}</code> (~${data.estTokens} tok)</div>
+          <div id="handoffStatus" class="handoff-status">Đang mở phiên chat mới…</div>
           <div class="code-box">${esc(resumeCmd)}</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <button class="btn btn-sm btn-primary" id="copyResumeCmdBtn">Copy Resume</button>
             <button class="btn btn-sm" id="openNewChatBtn">Mở chat mới</button>
           </div>`;
+        const statusEl = document.getElementById('handoffStatus');
+        const openBtn = document.getElementById('openNewChatBtn');
         document.getElementById('copyResumeCmdBtn').onclick = (ev) => copyText(resumeCmd, ev.target);
-        document.getElementById('openNewChatBtn').onclick = async (ev) => {
-          const openBtn = ev.currentTarget || document.getElementById('openNewChatBtn');
+        openBtn.onclick = async () => {
+          const existingConvId = openBtn.dataset.convId || '';
+          if (existingConvId && window.sidecar?.ui?.toggleConversation) {
+            window.sidecar.ui.toggleConversation(existingConvId);
+            if (statusEl) {
+              statusEl.className = 'handoff-status';
+              statusEl.textContent = `✓ Đã chuyển tới phiên chat mới (${existingConvId.slice(0, 8)}).`;
+            }
+            return;
+          }
           openBtn.disabled = true;
           openBtn.textContent = 'Đang mở…';
           try {
-            if (window.sidecar?.agent?.startConversation) {
-              const created = await window.sidecar.agent.startConversation(
-                nextPrompt,
-                `Nối tiếp: ${data.title || data.branch}`
-              );
-              const newConvId =
-                created?.conversationId ||
-                created?.conversation?.id ||
-                created?.response?.conversationId ||
-                created?.response?.conversation?.id ||
-                '';
-              if (newConvId && window.sidecar?.ui?.toggleConversation) {
-                window.sidecar.ui.toggleConversation(newConvId);
-              }
-              openBtn.textContent = 'Đã mở chat mới';
-              setTimeout(() => { openBtn.textContent = 'Mở chat mới'; }, 2000);
-            } else {
-              await copyText(nextPrompt, openBtn, 'Đã copy prompt');
-            }
-          } catch (err) {
-            await copyText(nextPrompt, openBtn, 'Lỗi mở -> đã copy');
-            const errNote = document.createElement('div');
-            errNote.className = 'muted';
-            errNote.style.marginTop = '4px';
-            errNote.textContent = 'Không mở được chat mới (' + (err?.message || 'error') + '), đã copy prompt nối tiếp.';
-            box.appendChild(errNote);
+            await openHandoffConversation({ data, nextPrompt, statusEl, openBtn });
           } finally {
             openBtn.disabled = false;
           }
         };
+        btn.textContent = 'Đang mở chat mới…';
+        openBtn.disabled = true;
+        try {
+          openRes = await openHandoffConversation({ data, nextPrompt, statusEl, openBtn });
+        } finally {
+          openBtn.disabled = false;
+        }
       } catch (err) {
         box.classList.remove('hidden');
         box.classList.add('bad');
         box.textContent = 'Lỗi tạo Handoff: ' + (err?.message || String(err));
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Handoff 0-LLM';
+        if (openRes?.opened) {
+          btn.textContent = 'Đã mở chat mới';
+          handoffResetTimer = setTimeout(() => {
+            btn.textContent = 'Nén & Mở chat mới';
+            handoffResetTimer = null;
+          }, 2000);
+        } else {
+          btn.textContent = 'Nén & Mở chat mới';
+        }
       }
     });
 

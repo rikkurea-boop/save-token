@@ -11,6 +11,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { resolveDataDir } from "./storage-paths.mjs";
 import { redactObject, redactSecrets } from "../src/core/redact.mjs";
+import { buildStalenessNotice, captureGitSnapshot, formatGitSnapshotTag } from "../src/core/git-snapshot.mjs";
 
 const DEFAULT_MAX_CHARS = 4500;
 const MIN_MAX_CHARS = 1000;
@@ -572,11 +573,14 @@ async function distillConversationDetailed(conv, maxChars, cacheFile, opts = {})
   const workspace = inferPrimaryWorkspace([...touchedFiles.keys()]);
   const artifacts = listMarkdownArtifacts(conv.dirPath);
   const updatedStr = lastCreatedAt || new Date(conv.stat.mtimeMs).toISOString();
+  const gitSnap = workspace ? captureGitSnapshot(workspace) : null;
+  const gitTag = formatGitSnapshotTag(gitSnap);
 
   const metaParts = [
     `Updated: ${updatedStr}`,
     `Steps: ${stepCount}`,
     `UserTurns: ${userTurnCount}`,
+    ...(gitTag ? [`Git: ${gitTag}`] : []),
     ...(workspace ? [`Workspace: ${workspace}`] : []),
     `CacheFile: ${toPosix(cacheFile)}`,
   ];
@@ -595,6 +599,7 @@ async function distillConversationDetailed(conv, maxChars, cacheFile, opts = {})
   const sections = [
     `# Distilled Context: ${conv.id}`,
     `- ${metaParts.join(" | ")}`,
+    buildStalenessNotice({ createdIso: updatedStr, gitSnap }),
     "",
     "## 1. Mục tiêu & Yêu cầu người dùng",
     promptBullets.length > 0 ? promptBullets.join("\n") : "- (Không có USER_INPUT dạng text)",

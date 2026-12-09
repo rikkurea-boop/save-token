@@ -1451,7 +1451,30 @@ async function main() {
       assert.equal(capped24.detectedSkills.length, 6);
       assert.equal(capped24.rejectedApproaches.length, 4);
       assert.ok(!capped24.detectedSkills.includes("overflow-skill"));
-      console.log("PASS Test 24: Tailored handoff, cache bypass, skill/rejection extraction & artifact pointers");
+
+      // End-to-end wiring: Git snapshot + staleness notice + secret redaction in save_token_handoff
+      const gitRepo24 = path.join(tempRoot, "repo24");
+      await fs.mkdir(gitRepo24, { recursive: true });
+      await execFileAsync("git", ["init", "--initial-branch=main"], { cwd: gitRepo24 });
+      await execFileAsync("git", ["config", "user.name", "Handoff Test"], { cwd: gitRepo24 });
+      await execFileAsync("git", ["config", "user.email", "handoff@example.invalid"], { cwd: gitRepo24 });
+      await fs.writeFile(path.join(gitRepo24, "README.md"), "ok\n", "utf8");
+      await execFileAsync("git", ["add", "README.md"], { cwd: gitRepo24 });
+      await execFileAsync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-m", "init"], { cwd: gitRepo24 });
+      const leakApi = `sk-proj-${"z".repeat(24)}`;
+      const wiredHd = await handoff24({
+        conversationId: undefined,
+        title: `Deploy ${leakApi}`,
+        project: gitRepo24,
+        goal: "Ship with PASSWORD=supersecret123",
+      });
+      assert.match(wiredHd.summaryMd, /^- Git: `main@[0-9a-f]{7,}` \(clean\)$/m);
+      assert.match(wiredHd.summaryMd, /^> Historical snapshot \(/m);
+      assert.ok(!wiredHd.summaryMd.includes(leakApi) && !wiredHd.summaryMd.includes("supersecret123"));
+      const wiredProg = await fs.readFile(wiredHd.progressPath, "utf8");
+      assert.match(wiredProg, /^- Git: `main@[0-9a-f]{7,}` \(clean\)$/m);
+      assert.ok(!wiredProg.includes(leakApi) && !wiredProg.includes("supersecret123"));
+      console.log("PASS Test 24: Tailored handoff, cache bypass, skill/rejection extraction, artifact pointers & redaction/git wiring");
     } finally {
       await stopServer(server6.proc);
     }

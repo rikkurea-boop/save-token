@@ -6,6 +6,8 @@ import { DATA_DIR, DEFAULT_CHUNK_BYTES, HANDOFF_DIR, PROGRESS_DIR, runtime } fro
 import { db, recordMetricEvent } from "./db.mjs";
 import { indexIntoStore } from "./db-search.mjs";
 import { listMemory, saveMemory } from "./db-memory.mjs";
+import { redactSecrets } from "./redact.mjs";
+import { buildStalenessNotice, captureGitSnapshot, formatGitSnapshotTag } from "./git-snapshot.mjs";
 import { resolveAntigravityConversation, extractTranscriptFacts, clipBlock, clipInline, inferWorkspaceRoot } from "./transcript-extractor.mjs";
 import { capBytes, clampNumber, isSafePathWithin, parseTagsJson, toPosix, utf8Bytes } from "./utils.mjs";
 
@@ -19,6 +21,8 @@ export function writeBranchProgressFile(branch, meta = {}) {
   if (!isSafePathWithin(progressPath, PROGRESS_DIR)) return "";
 
   const tags = normalizeTags(meta.tags);
+  const gitTag = formatGitSnapshotTag(meta.gitSnap || (meta.project && fsSync.existsSync(meta.project) ? captureGitSnapshot(meta.project) : null));
+  const safeTitle = meta.title ? redactSecrets(meta.title) : "";
   const branchMem = listMemory({ branch: cleanBranch }).slice(0, 8);
   const branchSources = db
     .prepare("SELECT label, bytes_total AS bytes, tags_json FROM sources WHERE branch = ? ORDER BY id DESC LIMIT 10")
@@ -28,13 +32,14 @@ export function writeBranchProgressFile(branch, meta = {}) {
   const lines = [
     `# Progress Branch: ${cleanBranch}`,
     `- Updated: ${new Date().toISOString()}`,
+    ...(gitTag ? [`- Git: ${gitTag}`] : []),
     ...(meta.project ? [`- Project: ${meta.project}`] : []),
     ...(tags.length ? [`- Tags: ${tags.join(", ")}`] : []),
-    ...(meta.handoffId ? [`- Latest Handoff: ${meta.handoffId} (${meta.title || ""})`] : []),
+    ...(meta.handoffId ? [`- Latest Handoff: ${meta.handoffId} (${safeTitle})`] : []),
   ];
 
   if (meta.summaryMd) {
-    lines.push("", "## Active Snapshot", clipBlock(stripSourceSigHeader(meta.summaryMd), 1300));
+    lines.push("", "## Active Snapshot", clipBlock(redactSecrets(stripSourceSigHeader(meta.summaryMd)), 1300));
   }
   if (branchMem.length > 0) {
     lines.push("", "## Branch Memory (`kv_memory`)");
@@ -51,7 +56,7 @@ export function writeBranchProgressFile(branch, meta = {}) {
   const sampleTagArg = tags.length ? `, tags: ${JSON.stringify(tags)}` : "";
   lines.push("", "## Quick Recall", `- \`save_token_search({ queries: ["<keyword>"], branch: "${cleanBranch}"${sampleTagArg} })\``);
 
-  const md = capBytes(lines.join("\n").trim(), 2600).text.trimEnd() + "\n";
+  const md = redactSecrets(capBytes(lines.join("\n").trim(), 2600).text.trimEnd()) + "\n";
   fsSync.mkdirSync(PROGRESS_DIR, { recursive: true });
   fsSync.writeFileSync(progressPath, md, "utf8");
   return progressPath;
@@ -123,7 +128,7 @@ export async function executeHandoff(args = {}) {
         const diskText = await fs.readFile(cachedRow.file_path, "utf8");
         const firstLine = diskText.split(/\r?\n/, 1)[0].trim();
         if (firstLine === sourceSig) {
-          const cleanMd = stripSourceSigHeader(diskText).trimEnd();
+          const cleanMd = redactSecrets(stripSourceSigHeader(diskText).trimEnd());
           const cachedBranch = normalizeBranch(cachedRow.branch);
           const cachedTags = parseTagsJson(cachedRow.tags_json);
           const progressPath = toPosix(path.join(PROGRESS_DIR, `${cachedBranch}.md`));
@@ -165,10 +170,20 @@ export async function executeHandoff(args = {}) {
     ? await extractTranscriptFacts(transcriptFile, convDir)
     : { loaded: false, userPrompts: [], assistantReplies: [], touchedFiles: [], artifacts: [], recentErrors: [], workspace: "", firstUserPrompt: "", lastPlan: "", lastCheckpoint: "", stepCount: 0, userTurnCount: 0 };
 
-  const title =
+  const rawTitleComputed =
     rawTitle ||
     clipInline(extracted.firstUserPrompt || `Session ${resolvedConvId ? resolvedConvId.slice(0, 8) : "snapshot"}`, 72);
+  const title = redactSecrets(rawTitleComputed);
   const project = projectArg || extracted.workspace || "";
+  const gitCwd =
+    project && fsSync.existsSync(project)
+      ? project
+      : extracted.workspace && fsSync.existsSync(extracted.workspace)
+        ? extracted.workspace
+        : "";
+  const gitSnap = gitCwd ? captureGitSnapshot(gitCwd) : null;
+  const gitTag = formatGitSnapshotTag(gitSnap);
+  const createdIso = new Date().toISOString();
 
   const branchInfo = hasExplicitBranch
     ? { branch: normalizeBranch(rawBranchArg), inferred: false, source: "explicit" }
@@ -204,10 +219,12 @@ export async function executeHandoff(args = {}) {
 
   const lines = [
     `# Handoff: ${title}`,
-    `- Created: ${new Date().toISOString()}${extracted.stepCount ? ` | Steps: ${extracted.stepCount} | UserTurns: ${extracted.userTurnCount}` : ""}`,
+    `- Created: ${createdIso}${extracted.stepCount ? ` | Steps: ${extracted.stepCount} | UserTurns: ${extracted.userTurnCount}` : ""}`,
     `- Branch: ${branchArg}${finalTags.length ? ` | Tags: ${finalTags.join(", ")}` : ""}`,
+    ...(gitTag ? [`- Git: ${gitTag}`] : []),
     ...(project ? [`- Project: ${project}`] : []),
     ...(resolvedConvId ? [`- Source Conversation: ${resolvedConvId}`] : []),
+    buildStalenessNotice({ createdIso, gitSnap }),
     ...(args.goal ? ["", "## Goal", String(args.goal).trim()] : []),
   ];
 
@@ -266,7 +283,7 @@ export async function executeHandoff(args = {}) {
     for (const e of extracted.recentErrors) lines.push(`- ${e}`);
   }
 
-  let summaryMd = lines.join("\n").trim();
+  let summaryMd = redactSecrets(lines.join("\n").trim());
   if (utf8Bytes(summaryMd) > maxChars) {
     summaryMd = capBytes(summaryMd, Math.max(400, maxChars - 32)).text.trimEnd() + "\n\n[handoff trimmed]";
   }
@@ -294,6 +311,7 @@ export async function executeHandoff(args = {}) {
     handoffId,
     title,
     project,
+    gitSnap,
     tags: finalTags,
     summaryMd,
   });

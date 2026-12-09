@@ -236,7 +236,10 @@ async function main() {
       assert.equal(html.includes(forbidden), false, `Removed UI fragment still present: ${forbidden}`);
     }
     assert.equal(hasChinese(html), false, 'HTML should not contain Chinese text');
-    assert.equal(html.includes('copyCompactBtn'), true, 'Expected copyCompactBtn in HUD HTML');
+    assert.equal(html.includes('id="copyCompactBtn"'), true, 'Expected copyCompactBtn in HUD HTML');
+    assert.equal(html.includes('class="btn btn-sm hidden" id="copyCompactBtn"'), false, 'copyCompactBtn must be visible by default');
+    assert.equal(html.includes('Nén &amp; Mở chat mới'), true, 'Expected 1-click button label in HUD HTML');
+    assert.equal(html.includes('openHandoffConversation'), true, 'Expected 1-click openHandoffConversation flow in HUD HTML');
     assert.equal(html.includes('cacheWarmthBadge'), true, 'Expected cacheWarmthBadge in HUD HTML');
     assert.equal(html.includes('startConversation'), true, 'Expected startConversation in HUD HTML');
     assert.equal(html.includes('toggleConversation'), true, 'Expected toggleConversation in HUD HTML');

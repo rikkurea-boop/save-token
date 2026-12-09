@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { redactSecrets } from '../src/core/redact.mjs';
+import { buildStalenessNotice, captureGitSnapshot, formatGitSnapshotTag } from '../src/core/git-snapshot.mjs';
 import {
   inferBranch,
   inferTags,
@@ -234,6 +235,7 @@ export function createHandoffStore({ dbPath, handoffDir, progressDir }) {
     }
 
     const tags = normalizeTags(meta.tags);
+    const gitTag = formatGitSnapshotTag(meta.gitSnap || captureGitSnapshot(meta.project));
     const branchSources = db
       .prepare('SELECT label, bytes_total AS bytes, tags_json FROM sources WHERE branch = ? ORDER BY id DESC LIMIT 10')
       .all(cleanBranch)
@@ -242,6 +244,7 @@ export function createHandoffStore({ dbPath, handoffDir, progressDir }) {
     const lines = [
       `# Progress Branch: ${cleanBranch}`,
       `- Updated: ${new Date().toISOString()}`,
+      ...(gitTag ? [`- Git: ${gitTag}`] : []),
       ...(meta.project ? [`- Project: ${meta.project}`] : []),
       ...(tags.length ? [`- Tags: ${tags.join(', ')}`] : []),
       ...(meta.handoffId ? [`- Latest Handoff: ${meta.handoffId} (${meta.title || ''})`] : []),
@@ -269,9 +272,19 @@ export function createHandoffStore({ dbPath, handoffDir, progressDir }) {
   function saveHandoff({ conversationId = '', title = '', project = '', branch = '', tags = [], summaryMd = '', sourceSig = '', touchedFiles = null }) {
     summaryMd = redactSecrets(summaryMd);
     title = redactSecrets(title);
-    const cleanSummary = stripSourceSigHeader(String(summaryMd || '')).trim();
+    let cleanSummary = stripSourceSigHeader(String(summaryMd || '')).trim();
     if (!cleanSummary) {
       throw new Error('empty_handoff_summary');
+    }
+    const gitSnap = captureGitSnapshot(project);
+    if (!/^>\s*Historical snapshot\b/im.test(cleanSummary)) {
+      const notice = buildStalenessNotice({ gitSnap });
+      const nl = cleanSummary.indexOf('\n');
+      if (cleanSummary.startsWith('# ') && nl > 0) {
+        cleanSummary = `${cleanSummary.slice(0, nl)}\n${notice}\n${cleanSummary.slice(nl + 1)}`;
+      } else {
+        cleanSummary = `${notice}\n\n${cleanSummary}`;
+      }
     }
     const cleanTitle =
       String(title || '').trim() || (conversationId ? `Phiên ${conversationId.slice(0, 8)}` : 'Session snapshot');
@@ -351,6 +364,7 @@ export function createHandoffStore({ dbPath, handoffDir, progressDir }) {
       handoffId,
       title: cleanTitle,
       project,
+      gitSnap,
       conversationId,
       tags: cleanTags,
       summaryMd: cleanSummary,
