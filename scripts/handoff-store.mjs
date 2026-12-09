@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { redactSecrets } from '../src/core/redact.mjs';
 import {
   inferBranch,
   inferTags,
@@ -266,6 +267,8 @@ export function createHandoffStore({ dbPath, handoffDir, progressDir }) {
   }
 
   function saveHandoff({ conversationId = '', title = '', project = '', branch = '', tags = [], summaryMd = '', sourceSig = '', touchedFiles = null }) {
+    summaryMd = redactSecrets(summaryMd);
+    title = redactSecrets(title);
     const cleanSummary = stripSourceSigHeader(String(summaryMd || '')).trim();
     if (!cleanSummary) {
       throw new Error('empty_handoff_summary');
@@ -375,6 +378,8 @@ export function createHandoffStore({ dbPath, handoffDir, progressDir }) {
   }
 
   function syncLiveProgress({ branch = '', conversationId = '', title = '', project = '', summaryMd = '', tags = [], touchedFiles = null }) {
+    summaryMd = redactSecrets(summaryMd);
+    title = redactSecrets(title);
     const filesForInfer = Array.isArray(touchedFiles) && touchedFiles.length > 0
       ? touchedFiles
       : extractTouchedFilesFromSummary(summaryMd);

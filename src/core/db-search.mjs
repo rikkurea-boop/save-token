@@ -1,6 +1,7 @@
 import { normalizeBranch, normalizeTags } from "../../scripts/context-meta.mjs";
 import { DEFAULT_CHUNK_BYTES } from "./runtime-state.mjs";
 import { db } from "./db.mjs";
+import { redactSecrets } from "./redact.mjs";
 import { capBytes, clampNumber, parseTagsJson, utf8Bytes } from "./utils.mjs";
 
 export function chunkText(text, maxBytes = DEFAULT_CHUNK_BYTES) {
@@ -130,8 +131,9 @@ export function chunkText(text, maxBytes = DEFAULT_CHUNK_BYTES) {
 
 export function indexIntoStore(label, text, maxChunkBytes = DEFAULT_CHUNK_BYTES, opts = {}) {
   const cleanLabel = String(label);
-  const chunks = chunkText(text, maxChunkBytes);
-  const bytesTotal = utf8Bytes(String(text));
+  const safeText = opts.redact === false ? String(text) : redactSecrets(String(text));
+  const chunks = chunkText(safeText, maxChunkBytes);
+  const bytesTotal = utf8Bytes(safeText);
   const branch = normalizeBranch(opts.branch);
   const tagsJson = JSON.stringify(normalizeTags(opts.tags));
 

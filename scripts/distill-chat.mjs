@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { resolveDataDir } from "./storage-paths.mjs";
+import { redactObject, redactSecrets } from "../src/core/redact.mjs";
 
 const DEFAULT_MAX_CHARS = 4500;
 const MIN_MAX_CHARS = 1000;
@@ -243,7 +244,7 @@ async function runQueryLookup(conv, queryText, maxChars) {
 
     let searchable = "";
     if (type === "USER_INPUT") {
-      searchable = extractUserPromptsFromContent(o.content).join(" | ");
+      searchable = extractUserPromptsFromContent(redactSecrets(o.content)).join(" | ");
     } else if (typeof o.content === "string") {
       searchable = stripWrapperTags(o.content);
     }
@@ -260,7 +261,7 @@ async function runQueryLookup(conv, queryText, maxChars) {
       step: o.step_index ?? "?",
       type,
       score,
-      snippet: buildSnippetWindow(searchable, terms, 220),
+      snippet: buildSnippetWindow(redactSecrets(searchable), terms, 220),
     });
   }
 
@@ -278,7 +279,7 @@ async function runQueryLookup(conv, queryText, maxChars) {
   if (matches.length === 0) {
     chunks.push("\n(Không tìm thấy bước nào khớp từ khóa trong transcript.)");
   }
-  return clipMultiline(chunks.join("\n"), maxChars);
+  return clipMultiline(redactSecrets(chunks.join("\n")), maxChars);
 }
 
 function pushUniqueLimited(list, item, maxLen, clipLen = 170) {
@@ -398,7 +399,7 @@ async function distillConversationDetailed(conv, maxChars, cacheFile, opts = {})
   let prevAnchor = null;
   if (!opts.noCache && opts.incremental !== false && anchorFile && existsSync(anchorFile)) {
     try {
-      const parsed = JSON.parse(readFileSync(anchorFile, "utf8"));
+      const parsed = redactObject(JSON.parse(readFileSync(anchorFile, "utf8")));
       if (parsed && parsed.version === 1 && Number(conv.stat?.size || 0) >= Number(parsed.sourceSize || 0)) {
         prevAnchor = parsed;
       }
@@ -451,6 +452,8 @@ async function distillConversationDetailed(conv, maxChars, cacheFile, opts = {})
     } catch {
       continue;
     }
+    // Redact before clipping so partial keys cannot escape into summaries or anchors.
+    o = redactObject(o);
     const stepNum = Number.isFinite(Number(o.step_index)) ? Number(o.step_index) : lineSeq;
     lineSeq += 1;
     if (prevAnchor && stepNum <= prevLastStep) continue;
@@ -634,7 +637,7 @@ async function distillConversationDetailed(conv, maxChars, cacheFile, opts = {})
   const reservedTip = `\n\n${tip}`;
   const bodyBudget = Math.max(400, maxChars - reservedTip.length);
   const body = clipMultiline(sections.join("\n"), bodyBudget);
-  const summaryMd = `${body}${reservedTip}`;
+  const summaryMd = redactSecrets(`${body}${reservedTip}`);
   return {
     summaryMd,
     title: clip(firstUserPrompt || `Phiên ${String(conv.id || "").slice(0, 8)}`, 72),
@@ -680,6 +683,12 @@ export async function distillTranscriptFile(transcriptPath, { conversationId = "
     cacheFile,
     { noCache, incremental }
   );
+  try {
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(cacheFile, `${sourceSig}\n${redactSecrets(details.summaryMd)}\n`, "utf8");
+  } catch {
+    // Match anchor caching: summaries remain available with read-only cache dirs.
+  }
   return { ...details, sourceSig };
 }
 
@@ -706,7 +715,8 @@ async function main() {
     const nl = cachedRaw.indexOf("\n");
     const firstLine = nl >= 0 ? cachedRaw.slice(0, nl).trim() : "";
     if (firstLine === sig) {
-      const cleanBody = cachedRaw.slice(nl + 1).trimEnd();
+      const cleanBody = redactSecrets(cachedRaw.slice(nl + 1).trimEnd());
+      writeFileSync(cacheFile, `${sig}\n${cleanBody}\n`, "utf8");
       if (opts.out) {
         mkdirSync(dirname(opts.out), { recursive: true });
         writeFileSync(opts.out, `${cleanBody}\n`, "utf8");
@@ -716,7 +726,7 @@ async function main() {
     }
   }
 
-  const distilled = await distillConversation(conv, opts.maxChars, cacheFile);
+  const distilled = redactSecrets(await distillConversation(conv, opts.maxChars, cacheFile));
   mkdirSync(cacheDir, { recursive: true });
   writeFileSync(cacheFile, `${sig}\n${distilled}\n`, "utf8");
   if (opts.out) {
