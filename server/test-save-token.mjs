@@ -1381,12 +1381,83 @@ async function main() {
       assert.ok(resolveDbPath({ SAVE_TOKEN_HOME: withAgyHome }).replace(/\\/g, "/").endsWith("/.gemini/antigravity/plugin_data/save-token/store.db"));
 
       console.log("PASS Test 23: v1.3.0 TOON, CCR receipt, cross-platform hooks/transcripts, inferBranch & storage paths");
+
+      // Test 24: Tailored handoff, precise skill/rejection extraction & context pointers
+      const { extractTranscriptFacts } = await import(pathToFileURL(path.resolve(__dirname, "../src/core/transcript-extractor.mjs")).href);
+      const conv24 = "24242424-1111-2222-3333-444455556666";
+      const dir24 = path.join(mockBrain, conv24);
+      const log24 = path.join(dir24, ".system_generated", "logs", "transcript.jsonl");
+      const plan24 = path.join(dir24, "implementation_plan.md").replace(/\\/g, "/");
+      await fs.mkdir(path.dirname(log24), { recursive: true });
+      await fs.writeFile(plan24, "---\ntitle: Metadata must be skipped\n---\n\n# Handoff implementation\n" + "Huge artifact detail. ".repeat(300));
+      await fs.writeFile(path.join(dir24, "notes.md"), "\nUseful context without a heading\n");
+      const rawPlan24 = "Implement focused handoffs. " + "Long plan detail. ".repeat(100) + "RAW_PLAN_END";
+      const rows24 = [
+        { type: "USER_INPUT", content: "Was this rejected?\nDo not use this?\nThis is not out of scope.\nhttps://example.com/lean-review\n/tmp/fake-skill\n```\n/quoted-skill\nRejected: example only\n```" },
+        { type: "GENERIC", content: "Rejected: tool output is not a decision\n/noise-skill" },
+        { type: "USER_INPUT", content: "/save-token-terse\nDo not use external dependencies.\nOut of scope: UI redesign.\nDo not use external dependencies." },
+        { type: "PLANNER_RESPONSE", content: "", tool_calls: [
+          { name: "view_file", args: { AbsolutePath: "C:\\repo\\skills\\lean-review\\SKILL.md" } },
+          { name: "read_file", arguments: JSON.stringify({ path: "/repo/skills/lean-review/SKILL.md" }) },
+          { name: "write_file", args: { path: "/repo/skills/not-invoked/SKILL.md" } },
+          { name: "read_file", args: { path: "/repo/.system_generated/skills/noise/SKILL.md" } },
+          { name: "exit_plan_mode", args: { plan: rawPlan24 } },
+        ] },
+        { type: "PLANNER_RESPONSE", content: "Không dùng thư viện ngoài.\nRejected: " + "Unneeded abstraction ".repeat(12) },
+      ];
+      await fs.writeFile(log24, rows24.map((row) => JSON.stringify(row)).join("\n") + "\n");
+      const facts24 = await extractTranscriptFacts(log24, dir24);
+      assert.deepEqual(facts24.detectedSkills, ["save-token-terse", "lean-review"]);
+      assert.equal(facts24.rejectedApproaches.length, 4);
+      assert.ok(facts24.rejectedApproaches.every((item) => item.length <= 140));
+      assert.ok(facts24.rejectedApproaches.includes("Không dùng thư viện ngoài."));
+      assert.deepEqual(facts24.artifacts, ["implementation_plan.md", "notes.md"]);
+      assert.deepEqual(facts24.artifactPointers[0], { name: "implementation_plan.md", path: plan24, gist: "# Handoff implementation" });
+      assert.equal(facts24.artifactPointers[1].gist, "Useful context without a heading");
+      const empty24 = await extractTranscriptFacts("");
+      for (const key of ["detectedSkills", "rejectedApproaches", "artifactPointers"]) assert.deepEqual(empty24[key], []);
+
+      const handoff24 = async (args = {}) => {
+        const result = await server6.client.callTool("save_token_handoff", { conversationId: conv24, maxChars: 8000, ...args });
+        assert.equal(result.isError, false, result.content[0].text);
+        return JSON.parse(result.content[0].text);
+      };
+      const auto24 = await handoff24();
+      assert.equal(auto24.reusedCache, false);
+      assert.equal((await handoff24()).reusedCache, true);
+      const tailored24 = await handoff24({
+        nextFocus: "  Verify handoff UX  ",
+        suggestedSkills: [" lean-review ", "", "lean-review", "verification-before-completion"],
+        outOfScope: [" UI redesign ", "", "UI redesign"],
+      });
+      assert.equal(tailored24.reusedCache, false);
+      assert.equal(tailored24.nextFocus, "Verify handoff UX");
+      assert.deepEqual(tailored24.suggestedSkills, ["lean-review", "verification-before-completion"]);
+      assert.deepEqual(tailored24.outOfScope, ["UI redesign"]);
+      for (const heading of ["Next Session Focus", "Suggested Skills", "Out of Scope / Rejected"]) {
+        assert.ok(tailored24.summaryMd.includes(`## ${heading}`));
+      }
+      assert.equal((tailored24.summaryMd.match(/^- `lean-review`$/gm) || []).length, 1);
+      assert.ok(tailored24.summaryMd.includes(`- \`implementation_plan.md\` (\`${plan24}\`) — # Handoff implementation`));
+      assert.ok(tailored24.summaryMd.includes(`## Latest Plan\nSee \`${plan24}\`: Implement focused handoffs.`));
+      assert.doesNotMatch(tailored24.summaryMd, /RAW_PLAN_END|Huge artifact detail|Metadata must be skipped/);
+      const planSection24 = tailored24.summaryMd.split("## Latest Plan\n")[1].split("\n\n##")[0];
+      assert.ok(planSection24.length <= plan24.length + 188);
+      for (const args of [{ nextFocus: "Focus only" }, { suggestedSkills: ["lean-review"] }, { outOfScope: ["No redesign"] }]) {
+        assert.equal((await handoff24(args)).reusedCache, false);
+      }
+      await fs.appendFile(log24, JSON.stringify({ type: "USER_INPUT", content: "/systematic-debugging\n/verification-before-completion\n/writing-for-agents\n/extra-skill\n/overflow-skill\nRejected: overflow" }) + "\n");
+      const capped24 = await extractTranscriptFacts(log24, dir24);
+      assert.equal(capped24.detectedSkills.length, 6);
+      assert.equal(capped24.rejectedApproaches.length, 4);
+      assert.ok(!capped24.detectedSkills.includes("overflow-skill"));
+      console.log("PASS Test 24: Tailored handoff, cache bypass, skill/rejection extraction & artifact pointers");
     } finally {
       await stopServer(server6.proc);
     }
 
     assert.equal(server2.client.stderrBuf, "", `Server 2 stderr: ${server2.client.stderrBuf}`);
-    console.log("ALL 23 TESTS PASSED");
+    console.log("ALL 24 TESTS PASSED");
   } finally {
     await stopServer(server1.proc).catch(() => {});
     if (server2) await stopServer(server2.proc).catch(() => {});

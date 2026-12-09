@@ -62,6 +62,11 @@ export async function executeHandoff(args = {}) {
   const rawTitle = typeof args.title === "string" ? args.title.trim() : "";
   const convArg = typeof args.conversationId === "string" ? args.conversationId.trim() : "";
   const explicitTranscript = typeof args.transcriptPath === "string" ? args.transcriptPath.trim() : "";
+  const nextFocus = String(args.nextFocus || "").trim();
+  const cleanItems = (items) => [...new Set(Array.isArray(items)
+    ? items.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean) : [])];
+  const suggestedSkills = cleanItems(args.suggestedSkills);
+  const outOfScope = cleanItems(args.outOfScope);
 
   if (!rawTitle && !convArg && !explicitTranscript) {
     return { isError: true, text: "Invalid arguments: provide 'title', 'conversationId', or 'transcriptPath'." };
@@ -71,6 +76,7 @@ export async function executeHandoff(args = {}) {
     Boolean(convArg) &&
     !explicitTranscript &&
     !args.goal &&
+    !nextFocus && !suggestedSkills.length && !outOfScope.length &&
     !(Array.isArray(args.decisions) && args.decisions.length > 0) &&
     !(Array.isArray(args.nextSteps) && args.nextSteps.length > 0) &&
     !(Array.isArray(args.openRisks) && args.openRisks.length > 0) &&
@@ -135,6 +141,9 @@ export async function executeHandoff(args = {}) {
               savedMemoryKeys: [],
               reusedCache: true,
               summaryMd: cleanMd,
+              nextFocus,
+              suggestedSkills,
+              outOfScope,
               nextChatCommand,
             },
             null,
@@ -212,6 +221,9 @@ export async function executeHandoff(args = {}) {
   addList("Key Decisions", args.decisions);
   addList("Next Steps", args.nextSteps);
   addList("Open Risks", args.openRisks);
+  if (nextFocus) lines.push("", "## Next Session Focus", clipBlock(nextFocus, 360));
+  addList("Out of Scope / Rejected", cleanItems([...outOfScope, ...(extracted.rejectedApproaches || [])]).slice(0, 6));
+  addList("Suggested Skills", cleanItems([...suggestedSkills, ...(extracted.detectedSkills || [])]).slice(0, 6).map((skill) => `\`${skill}\``));
 
   if (savedMemoryKeys.length > 0) {
     lines.push("", "## Persisted Memory Keys (`tools.loadMemory`)");
@@ -232,13 +244,20 @@ export async function executeHandoff(args = {}) {
   }
   if (extracted.lastCheckpoint || extracted.lastPlan) {
     const heading = extracted.lastCheckpoint ? "## Latest Checkpoint" : "## Latest Plan";
-    lines.push("", heading, clipBlock(extracted.lastCheckpoint || extracted.lastPlan, 480));
+    const planPtr = extracted.artifactPointers?.find((a) => /(?:^|[-_])plan\.md$/i.test(a.name));
+    const body = extracted.lastCheckpoint ? clipBlock(extracted.lastCheckpoint, 480)
+      : planPtr ? `See \`${planPtr.path}\`: ${clipInline(extracted.lastPlan, 180)}`
+      : clipBlock(extracted.lastPlan, 360);
+    lines.push("", heading, body);
   }
   if (extracted.touchedFiles.length > 0) {
     lines.push("", "## Touched Files");
     for (const f of extracted.touchedFiles) lines.push(`- \`${f}\``);
   }
-  if (extracted.artifacts.length > 0) {
+  if (extracted.artifactPointers?.length > 0) {
+    lines.push("", "## Artifacts");
+    for (const a of extracted.artifactPointers) lines.push(`- \`${a.name}\` (\`${a.path}\`)${a.gist ? ` — ${a.gist}` : ""}`);
+  } else if (extracted.artifacts.length > 0) {
     lines.push("", "## Artifacts");
     for (const a of extracted.artifacts) lines.push(`- \`${a}\``);
   }
@@ -297,6 +316,9 @@ export async function executeHandoff(args = {}) {
       savedMemoryKeys,
       reusedCache: false,
       summaryMd,
+      nextFocus,
+      suggestedSkills,
+      outOfScope,
       nextChatCommand,
     },
     null,
