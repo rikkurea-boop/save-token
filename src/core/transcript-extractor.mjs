@@ -163,6 +163,9 @@ export async function extractTranscriptFacts(transcriptFile, convDir = "") {
     lastCheckpoint: "",
     touchedFiles: [],
     artifacts: [],
+    detectedSkills: [],
+    rejectedApproaches: [],
+    artifactPointers: [],
     workspace: "",
     recentErrors: [],
   };
@@ -174,6 +177,21 @@ export async function extractTranscriptFacts(transcriptFile, convDir = "") {
   const touchedFiles = new Map();
   const assistantReplies = [];
   const recentErrors = [];
+  const detectedSkills = new Set();
+  const rejectedApproaches = new Set();
+  const detectDirectives = (text) => {
+    // Only explicit commands/statements; questions and quoted examples are not decisions.
+    let inCode = false;
+    for (const raw of String(text).replace(/<\/?USER_REQUEST>/gi, "\n").split(/\r?\n/)) {
+      const line = raw.trim().replace(/^[-*]\s+/, "");
+      if (/^```|^~~~/.test(line)) { inCode = !inCode; continue; }
+      if (inCode || line.includes("?")) continue;
+      const skill = line.match(/^\/([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=\s|$)/i);
+      if (skill && detectedSkills.size < 6) detectedSkills.add(skill[1]);
+      if (/^(?:out of scope\s*:\s*\S|(?:rejected|do not use|don't use|không dùng|bỏ qua phương án|đã loại|ngừng hỗ trợ)(?:\s*:\s*|\s+)\S)/i.test(line)
+          && rejectedApproaches.size < 4) rejectedApproaches.add(clipInline(line, 140));
+    }
+  };
   let lastPlan = "";
   let lastCheckpoint = "";
   let stepCount = 0;
@@ -221,11 +239,13 @@ export async function extractTranscriptFacts(transcriptFile, convDir = "") {
     const content = typeof o.content === "string" ? o.content : "";
 
     if (type === "USER_INPUT") {
+      detectDirectives(content);
       userTurnCount += 1;
       const rawInput = content || JSON.stringify(o);
       for (const u of extractVoiceUserUtterances(rawInput)) pushPrompt(u);
       pushPrompt(stripWrapperTags(rawInput));
     } else if (type === "PLANNER_RESPONSE") {
+      detectDirectives(content);
       if (content.trim().length > 20) {
         assistantReplies.push(content.trim());
         if (assistantReplies.length > 2) assistantReplies.shift();
@@ -234,6 +254,17 @@ export async function extractTranscriptFacts(transcriptFile, convDir = "") {
         for (const tc of o.tool_calls) {
           const name = String(tc?.name || "");
           const tcArgs = tc?.args || tc?.arguments || {};
+          if (/(?:^|_)(?:read|view)(?:_|$)/i.test(name)) {
+            let readArgs = tcArgs;
+            if (typeof readArgs === "string") {
+              try { readArgs = JSON.parse(readArgs); } catch { readArgs = {}; }
+            }
+            for (const value of Object.values(readArgs || {})) {
+              if (typeof value !== "string") continue;
+              const skill = toPosix(value).match(/(?:^|\/)skills\/([a-z0-9][a-z0-9_-]*)\/SKILL\.md$/i);
+              if (skill && !NOISE_PATH_RE.test(toPosix(value)) && detectedSkills.size < 6) detectedSkills.add(skill[1]);
+            }
+          }
           if (name === "edit_file" || name === "write_file") {
             touchFile(tcArgs.Path || tcArgs.path || "");
           } else if (name === "exit_plan_mode" && typeof tcArgs.plan === "string" && tcArgs.plan.trim()) {
@@ -257,6 +288,21 @@ export async function extractTranscriptFacts(transcriptFile, convDir = "") {
   }
 
   const orderedFiles = [...touchedFiles.keys()].reverse().slice(0, 12);
+  const artifacts = listConvArtifacts(convDir);
+  const artifactPointers = await Promise.all(artifacts.map(async (name) => {
+    const fullPath = path.resolve(convDir, name);
+    let gist = "";
+    try {
+      const text = (await fs.readFile(fullPath, "utf8")).replace(/^\uFEFF/, "")
+        .replace(/^---\s*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)\s*(?:\r?\n|$)/, "");
+      const lines = text.split(/\r?\n/).map((line) => line.trim());
+      gist = clipInline(lines.find((line) => /^#\s+\S/.test(line))
+        || lines.find((line) => line && !/^(?:---|```|~~~|<!--)/.test(line)), 90);
+    } catch {
+      // Keep the pointer if an artifact disappears or cannot be read.
+    }
+    return { name, path: toPosix(fullPath), gist };
+  }));
   return {
     loaded: true,
     stepCount,
@@ -267,7 +313,10 @@ export async function extractTranscriptFacts(transcriptFile, convDir = "") {
     lastPlan,
     lastCheckpoint,
     touchedFiles: orderedFiles,
-    artifacts: listConvArtifacts(convDir),
+    artifacts,
+    detectedSkills: [...detectedSkills],
+    rejectedApproaches: [...rejectedApproaches],
+    artifactPointers,
     workspace: inferWorkspaceRoot([...touchedFiles.keys()]),
     recentErrors,
   };
